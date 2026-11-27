@@ -62,11 +62,14 @@ async def ws_browse(hass, connection, msg) -> None:
         vol.Required("type"): f"{DOMAIN}/play",
         vol.Required("entity_id"): str,
         vol.Required("ref"): str,
+        vol.Optional("max_volume", default=0.3): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=1)
+        ),
     }
 )
 @websocket_api.async_response
 async def ws_play(hass, connection, msg) -> None:
-    await _run(hass, connection, msg, lambda m: m.play(msg["entity_id"], msg["ref"]))
+    await _run(hass, connection, msg, lambda m: m.play(msg["entity_id"], msg["ref"], msg["max_volume"]))
 
 
 @websocket_api.websocket_command(
@@ -74,12 +77,15 @@ async def ws_play(hass, connection, msg) -> None:
         vol.Required("type"): f"{DOMAIN}/control",
         vol.Required("entity_id"): str,
         vol.Required("action"): vol.In(["play_pause", "next", "previous", "stop"]),
+        vol.Optional("max_volume", default=0.3): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=1)
+        ),
     }
 )
 @websocket_api.async_response
 async def ws_control(hass, connection, msg) -> None:
     await _run(
-        hass, connection, msg, lambda m: m.control(msg["entity_id"], msg["action"])
+        hass, connection, msg, lambda m: m.control(msg["entity_id"], msg["action"], msg["max_volume"])
     )
 
 
@@ -88,12 +94,20 @@ async def ws_control(hass, connection, msg) -> None:
         vol.Required("type"): f"{DOMAIN}/volume",
         vol.Required("entity_id"): str,
         vol.Required("direction"): vol.In(["up", "down"]),
+        vol.Optional("max_volume", default=0.3): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=1)
+        ),
+        vol.Optional("step", default=0.05): vol.All(
+            vol.Coerce(float), vol.Range(min=0.01, max=0.5)
+        ),
     }
 )
 @websocket_api.async_response
 async def ws_volume(hass, connection, msg) -> None:
     await _run(
-        hass, connection, msg, lambda m: m.volume(msg["entity_id"], msg["direction"])
+        hass, connection, msg, lambda m: m.volume(
+            msg["entity_id"], msg["direction"], msg["max_volume"], msg["step"]
+        ),
     )
 
 
@@ -107,7 +121,7 @@ async def ws_volume(hass, connection, msg) -> None:
 @websocket_api.async_response
 async def ws_config_get(hass, connection, msg) -> None:
     async def get(m: Manager) -> dict[str, Any]:
-        return {"config": m.export_config(), "candidates": m.candidates()}
+        return {"config": m.export_config()}
 
     await _run(hass, connection, msg, get)
 

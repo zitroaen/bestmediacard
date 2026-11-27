@@ -51,7 +51,6 @@ class BestMediaCardPanel extends HTMLElement {
     try {
       const res = await this._hass.callWS({ type: "bestmediacard/config/get" });
       this._cfg = res.config;
-      this._candidates = res.candidates;
       this._dirty = false;
     } catch (err) {
       this._msg = `Fehler beim Laden: ${err.message || err}`;
@@ -94,14 +93,12 @@ class BestMediaCardPanel extends HTMLElement {
     }
     const tabs = [
       ["content", "Inhalte"],
-      ["speakers", "Lautsprecher"],
       ["settings", "Einstellungen"],
     ]
       .map(([k, l]) => `<button class="tab ${this._tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">${l}</button>`)
       .join("");
     let body = "";
     if (this._tab === "content") body = this._renderContent();
-    if (this._tab === "speakers") body = this._renderSpeakers();
     if (this._tab === "settings") body = this._renderSettings();
 
     this.shadowRoot.innerHTML = `
@@ -229,70 +226,19 @@ class BestMediaCardPanel extends HTMLElement {
       ${preview}`;
   }
 
-  _renderSpeakers() {
-    const used = new Set(this._cfg.speakers.map((s) => s.entity_id));
-    const options = (this._candidates || [])
-      .filter((c) => !used.has(c.entity_id))
-      .map((c) => `<option value="${esc(c.entity_id)}">${esc(c.name)} (${esc(c.entity_id)})</option>`)
-      .join("");
-    const list = this._cfg.speakers
-      .map((s, i) => {
-        const pct = Math.round((s.max_volume ?? 0.3) * 100);
-        return `<div class="panel spk">
-          <div class="spkhead"><b>${esc(s.name || s.entity_id)}</b><small>${esc(s.entity_id)}</small>
-            <button class="danger" data-act="spk-del" data-i="${i}">Entfernen</button></div>
-          <div class="grid2">
-            <div><label>Name</label><input data-spk="${i}" data-field="name" value="${esc(s.name)}"></div>
-            <div><label>Symbol (Emoji)</label><input data-spk="${i}" data-field="icon" value="${esc(s.icon)}" placeholder="🦁"></div>
-            <div class="full"><label>Bild-URL (statt Emoji)</label><input data-spk="${i}" data-field="image" value="${esc(s.image)}" placeholder="/local/kinder/wohnzimmer.jpg"></div>
-            <div class="full"><label>Maximale Lautstärke auf der Karte: <b>${pct}%</b></label>
-              <input type="range" min="0" max="100" step="1" data-spk="${i}" data-field="max_volume" value="${pct}"></div>
-          </div></div>`;
-      })
-      .join("");
-    return `
-      <div class="panel">
-        <p class="hint">Nur hier freigegebene Lautsprecher kann das Kind auswählen. Das Limit gilt nur für Bedienung über die Karte:
-        Ist der Lautsprecher lauter eingestellt, wird er bei der nächsten Aktion auf der Karte auf das Limit gesetzt.</p>
-        <div class="row">
-          <select id="newspk">${options || "<option value=''>Keine weiteren Music-Assistant-Player</option>"}</select>
-          <button data-act="spk-add">Hinzufügen</button>
-        </div>
-      </div>
-      ${list}`;
-  }
-
   _renderSettings() {
     const s = this._cfg.settings || {};
-    const v = (k, d) => (s[k] ?? d);
-    const spk = this._cfg.speakers
-      .map((x) => `<option value="${esc(x.entity_id)}" ${x.entity_id === s.default_speaker ? "selected" : ""}>${esc(x.name || x.entity_id)}</option>`)
-      .join("");
-    const range = (key, label, min, max, step, val, unit) => `
-      <label>${label}: <b>${val}${unit}</b></label>
-      <input type="range" min="${min}" max="${max}" step="${step}" data-set="${key}" value="${val}">`;
     return `
-      <div class="panel">
-        <h2>Bedienung</h2>
-        ${range("volume_step", "Lautstärke-Schritt pro Tipp", 1, 20, 1, Math.round(v("volume_step", 0.05) * 100), "%")}
-        ${range("tap_guard_ms", "Schutz gegen Mehrfach-Tippen (Wartezeit)", 0, 3000, 100, v("tap_guard_ms", 700), " ms")}
-        ${range("idle_timeout", "Zurück zur Startseite nach (0 = nie)", 0, 600, 10, v("idle_timeout", 120), " s")}
-        <label>Standard-Lautsprecher</label>
-        <select data-set="default_speaker"><option value="">(erster in der Liste)</option>${spk}</select>
-        <p class="hint">Auf jedem Gerät merkt sich die Karte den zuletzt gewählten Lautsprecher.</p>
-      </div>
-      <div class="panel">
-        <h2>Anzeige</h2>
-        ${range("tile_size", "Kachelgröße (Mindestbreite)", 100, 500, 10, v("tile_size", 220), " px")}
-        ${range("volume_dots", "Anzahl Lautstärke-Balken", 3, 12, 1, v("volume_dots", 6), "")}
-        <label class="cb"><input type="checkbox" data-set="show_names" ${s.show_names ? "checked" : ""}> Titel unter den Kacheln anzeigen</label>
-        <label class="cb"><input type="checkbox" data-set="show_tile_artist" ${s.show_tile_artist ? "checked" : ""}> Künstler unter den Kacheln anzeigen</label>
-        <label class="cb"><input type="checkbox" data-set="show_now_playing" ${s.show_now_playing ?? true ? "checked" : ""}> Titel und Künstler im Player anzeigen (was gerade läuft)</label>
-      </div>
       <div class="panel">
         <h2>Fortsetzen</h2>
         <label class="cb"><input type="checkbox" data-set="default_resume" ${s.default_resume ? "checked" : ""}>
           Standard: an letzter Stelle fortsetzen (gilt, wenn Ordner/Eintrag „wie übergeordnet“ steht)</label>
+      </div>
+      <div class="panel">
+        <h2>Player, Lautstärke und Anzeige</h2>
+        <p class="hint">Welche Player das Kind auswählen kann, die maximale Lautstärke und alle Anzeige-Optionen
+        stellst du direkt in der Karte ein (Dashboard bearbeiten → Karte bearbeiten, grafisch oder als YAML).
+        So kann jedes Gerät eigene Einstellungen haben.</p>
       </div>`;
   }
 
@@ -390,18 +336,6 @@ class BestMediaCardPanel extends HTMLElement {
         this._touch();
         break;
       }
-      case "spk-add": {
-        const id = this.shadowRoot.getElementById("newspk").value;
-        if (!id) return;
-        const c = (this._candidates || []).find((x) => x.entity_id === id);
-        this._cfg.speakers.push({ entity_id: id, name: c ? c.name : "", icon: "", image: "", max_volume: 0.3 });
-        this._touch();
-        break;
-      }
-      case "spk-del":
-        this._cfg.speakers.splice(Number(el.dataset.i), 1);
-        this._touch();
-        break;
       case "save":
         this._save();
         return;
@@ -414,10 +348,7 @@ class BestMediaCardPanel extends HTMLElement {
   _onChange(e) {
     const t = e.target;
     const value = t.type === "checkbox" ? t.checked : t.value;
-    if (t.dataset.spk !== undefined && t.dataset.field) {
-      const s = this._cfg.speakers[Number(t.dataset.spk)];
-      s[t.dataset.field] = t.dataset.field === "max_volume" ? Number(value) / 100 : value;
-    } else if (t.dataset.set) {
+    if (t.dataset.set) {
       this._cfg.settings = this._cfg.settings || {};
       const key = t.dataset.set;
       let val = value;

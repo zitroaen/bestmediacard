@@ -19,6 +19,10 @@ const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const LS_KEY = "bestmediacard.speaker";
 const DEFAULTS = {
+  players: [],
+  default_player: "",
+  show_player_names: true,
+  volume_step: 5,
   idle_timeout: 120,
   show_names: false,
   show_tile_artist: false,
@@ -61,16 +65,23 @@ const STYLE = `
          background: var(--secondary-background-color); color: var(--primary-text-color); }
   .nav svg { width:60%; height:60%; fill: currentColor; }
   .nav.hidden { display:none; }
-  .speakers { display:flex; gap: calc(var(--gap) * .7); margin-left:auto; overflow-x:auto; padding:6px; scrollbar-width:none; }
-  .speakers::-webkit-scrollbar { display:none; }
-  .spk { width:var(--nav); height:var(--nav); border-radius:50%; border:none; padding:0; flex:none;
-         background: var(--secondary-background-color); font-size: calc(var(--nav) * .5); line-height:1; overflow:hidden;
-         display:flex; align-items:center; justify-content:center; color: var(--primary-text-color);
-         box-shadow: 0 0 0 0 var(--primary-color); transition: transform .15s, box-shadow .15s; }
-  .spk img { width:100%; height:100%; object-fit:cover; }
-  .spk svg { width:55%; height:55%; fill: currentColor; }
-  .spk.sel { box-shadow: 0 0 0 5px var(--primary-color); transform: scale(1.06); }
-  .spk.off { opacity:.35; }
+  /* player switch: segmented "slide switch" like the mode selector in Best Thermostat */
+  .seg { display:flex; gap:4px; padding:5px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none;
+         border-radius: calc(var(--nav) * .34); background: var(--secondary-background-color); }
+  .seg::-webkit-scrollbar { display:none; }
+  .seg button { flex:1 0 auto; min-height: calc(var(--nav) - 10px); padding: 0 clamp(10px, 2.2cqw, 22px);
+                border:none; border-radius: calc(var(--nav) * .26); background:transparent;
+                display:flex; align-items:center; justify-content:center; gap: clamp(6px, 1.2cqw, 12px);
+                color: var(--secondary-text-color); font-size: var(--font); font-weight:600; white-space:nowrap;
+                transition: background .2s, color .2s, box-shadow .2s; }
+  .seg button[aria-selected="true"] { background: var(--primary-color); color: var(--text-primary-color, #fff);
+                box-shadow: 0 2px 6px rgba(0,0,0,.18); }
+  .seg button.off { opacity:.4; }
+  .seg .face { font-size: calc(var(--nav) * .42); line-height:1; --mdc-icon-size: calc(var(--nav) * .45); }
+  img.face { width: calc(var(--nav) * .55); height: calc(var(--nav) * .55); border-radius:50%; object-fit:cover; }
+  .seg.nolabel .label { display:none; }
+  @container (max-width: 480px) { .seg:has(.face) .label { display:none; } }
+  .hint { grid-column:1/-1; text-align:center; padding:40px 16px; color: var(--secondary-text-color); font-size: var(--font); }
 
   /* ---------- tiles */
   .grid { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
@@ -140,18 +151,21 @@ class BestMediaCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._stack = []; // folder ids
     this._items = [];
-    this._speakers = [];
     this._speaker = null;
     this._lastTap = 0;
     this._active = null;
     this._idle = null;
-    this._server = {};
   }
 
   setConfig(config) {
-    // Only per-device overrides live in the card config; everything else comes from the panel.
     this._config = { ...config };
-    if (this.shadowRoot.firstChild) this._applyConfig();
+    if (this.shadowRoot.firstChild) {
+      this._applyConfig();
+      this._pickSpeaker();
+      this._renderSpeakers();
+      this._renderGrid();
+      this._updatePlayer(true);
+    }
   }
 
   static getStubConfig() {
@@ -170,13 +184,18 @@ class BestMediaCard extends HTMLElement {
     return { columns: "full", rows: "auto" };
   }
 
-  /** Card config override → panel setting → default. */
+  /** Card config value or default. */
   _opt(key) {
     const c = this._config?.[key];
-    if (c !== undefined && c !== null && c !== "") return c;
-    const s = this._server?.[key];
-    if (s !== undefined && s !== null && s !== "") return s;
-    return DEFAULTS[key];
+    return c !== undefined && c !== null && c !== "" ? c : DEFAULTS[key];
+  }
+
+  /** Normalised player list from the card config. */
+  get _players() {
+    return (this._config?.players || [])
+      .map((p) => (typeof p === "string" ? { entity: p } : { ...p, entity: p.entity || p.entity_id }))
+      .filter((p) => p.entity)
+      .map((p) => ({ max_volume: 30, ...p }));
   }
 
   set hass(hass) {
@@ -199,7 +218,7 @@ class BestMediaCard extends HTMLElement {
           <div class="top">
             <button class="nav home hidden" data-act="home" aria-label="Start">${icon(P.home)}</button>
             <button class="nav back hidden" data-act="back" aria-label="Zurück">${icon(P.back)}</button>
-            <div class="speakers"></div>
+            <div class="seg" role="tablist"></div>
           </div>
           <div class="grid"></div>
           <div class="player">
@@ -240,9 +259,6 @@ class BestMediaCard extends HTMLElement {
     try {
       const res = await this._hass.callWS({ type: "bestmediacard/browse", folder_id: folderId });
       this._items = res.items;
-      this._speakers = res.speakers;
-      this._server = res.settings || {};
-      this._applyConfig();
       this._pickSpeaker();
       this._renderSpeakers();
       this._renderGrid();
@@ -254,7 +270,7 @@ class BestMediaCard extends HTMLElement {
   }
 
   _pickSpeaker() {
-    const ids = this._speakers.map((s) => s.entity_id);
+    const ids = this._players.map((p) => p.entity);
     if (this._speaker && ids.includes(this._speaker)) return;
     let stored = null;
     try {
@@ -263,29 +279,41 @@ class BestMediaCard extends HTMLElement {
       /* ignore */
     }
     this._speaker =
-      [this._config.default_speaker, stored, this._server.default_speaker, ids[0]].find((id) => id && ids.includes(id)) || null;
+      [stored, this._opt("default_player"), ids[0]].find((id) => id && ids.includes(id)) || null;
   }
 
   /* ------------------------------------------------------------- render */
 
   _renderSpeakers() {
-    const box = this._$(".speakers");
-    box.style.display = this._speakers.length > 1 ? "flex" : "none";
-    box.innerHTML = this._speakers
-      .map((s) => {
-        const st = this._hass.states[s.entity_id];
+    const box = this._$(".seg");
+    const players = this._players;
+    box.style.display = players.length > 1 ? "flex" : "none";
+    box.classList.toggle("nolabel", !this._opt("show_player_names"));
+    box.innerHTML = players
+      .map((p) => {
+        const st = this._hass.states[p.entity];
         const off = !st || st.state === "unavailable";
-        const face = s.image ? `<img src="${esc(s.image)}" alt="">` : s.icon ? esc(s.icon) : icon(P.speaker);
-        return `<button class="spk ${s.entity_id === this._speaker ? "sel" : ""} ${off ? "off" : ""}"
-                  data-act="speaker" data-id="${esc(s.entity_id)}" aria-label="${esc(s.name)}">${face}</button>`;
+        const name = p.name || st?.attributes.friendly_name || p.entity;
+        let face = "";
+        if (p.image) face = `<img class="face" src="${esc(p.image)}" alt="">`;
+        else if (p.emoji) face = `<span class="face">${esc(p.emoji)}</span>`;
+        else if (p.icon) face = `<ha-icon class="face" icon="${esc(p.icon)}"></ha-icon>`;
+        return `<button role="tab" aria-selected="${p.entity === this._speaker}" class="${off ? "off" : ""}"
+                  data-act="speaker" data-id="${esc(p.entity)}" aria-label="${esc(name)}">
+                  ${face}<span class="label">${esc(name)}</span></button>`;
       })
       .join("");
     this._$(".home").classList.toggle("hidden", this._stack.length === 0);
     this._$(".back").classList.toggle("hidden", this._stack.length < 2);
+    this._$(".top").style.display = players.length > 1 || this._stack.length ? "flex" : "none";
   }
 
   _renderGrid() {
     const grid = this._$(".grid");
+    if (!this._players.length) {
+      grid.innerHTML = `<div class="hint">Bitte in der Kartenkonfiguration mindestens einen Player auswählen.</div>`;
+      return;
+    }
     if (!this._items.length) {
       grid.innerHTML = `<div class="empty">${icon(P.music)}</div>`;
       return;
@@ -310,7 +338,7 @@ class BestMediaCard extends HTMLElement {
   _updatePlayer(force = false) {
     if (!this._hass || !this._$(".player")) return;
     const st = this._speaker ? this._hass.states[this._speaker] : null;
-    const spk = this._speakers.find((s) => s.entity_id === this._speaker);
+    const spk = this._players.find((p) => p.entity === this._speaker);
     this._$(".player").style.visibility = st ? "visible" : "hidden";
     if (!st) return;
     const a = st.attributes;
@@ -343,7 +371,7 @@ class BestMediaCard extends HTMLElement {
     }
 
     const n = Number(this._opt("volume_dots"));
-    const max = spk?.max_volume || 1;
+    const max = (Number(spk?.max_volume ?? 30) || 1) / 100;
     const vol = Math.min(Number(a.volume_level || 0), max);
     const on = Math.round((vol / max) * n);
     const dots = this._$(".dots");
@@ -414,11 +442,17 @@ class BestMediaCard extends HTMLElement {
 
   async _call(el, msg) {
     if (!this._speaker) {
-      this._shake(this._$(".speakers"));
+      this._shake(this._$(".seg"));
       return;
     }
     try {
-      await this._hass.callWS({ ...msg, entity_id: this._speaker });
+      const p = this._players.find((x) => x.entity === this._speaker) || {};
+      await this._hass.callWS({
+        ...msg,
+        entity_id: this._speaker,
+        max_volume: Math.min(Math.max(Number(p.max_volume ?? 30), 0), 100) / 100,
+        ...(msg.type === "bestmediacard/volume" ? { step: Number(this._opt("volume_step")) / 100 } : {}),
+      });
     } catch (err) {
       console.error("bestmediacard", msg.type, err);
       this._shake(el);
@@ -449,26 +483,28 @@ class BestMediaCard extends HTMLElement {
   }
 }
 
-const EDITOR_SCHEMA = [
-  { name: "default_speaker", selector: { entity: { domain: "media_player" } } },
-  {
-    name: "layout",
-    selector: {
-      select: {
-        mode: "dropdown",
-        options: [
-          { value: "full", label: "Ganze Höhe (mit HA-Kopfzeile)" },
-          { value: "kiosk", label: "Ganze Höhe (ohne Kopfzeile / Kiosk)" },
-          { value: "auto", label: "Automatisch" },
-        ],
-      },
-    },
-  },
-];
+const PERCENT = (min, max, step = 1, unit = "%") => ({ number: { min, max, step, mode: "slider", unit_of_measurement: unit } });
+const playerKey = (id) => `p_${id.replace(/[^a-z0-9]/gi, "_")}`;
 const EDITOR_LABELS = {
-  default_speaker: "Lautsprecher auf diesem Gerät vorauswählen (optional)",
+  players: "Player, die das Kind auswählen kann",
+  name: "Name (leer = Name aus Home Assistant)",
+  emoji: "Emoji (z. B. 🦁)",
+  icon: "oder Icon",
+  image: "oder Bild-URL (z. B. /local/kinder/wohnzimmer.jpg)",
+  max_volume: "Maximale Lautstärke über die Karte",
+  default_player: "Vorausgewählter Player",
+  volume_step: "Lautstärke-Schritt pro Tipp",
+  tap_guard_ms: "Schutz gegen Mehrfach-Tippen",
+  idle_timeout: "Zurück zur Startseite nach (0 = nie)",
   layout: "Höhe der Karte",
+  show_player_names: "Namen im Player-Schalter anzeigen",
+  show_names: "Titel unter den Kacheln",
+  show_tile_artist: "Künstler unter den Kacheln",
+  show_now_playing: "Titel und Künstler im Player (was gerade läuft)",
+  tile_size: "Kachelgröße (Mindestbreite)",
+  volume_dots: "Anzahl Lautstärke-Balken",
 };
+const PLAYER_FIELDS = ["name", "emoji", "icon", "image", "max_volume"];
 
 class BestMediaCardEditor extends HTMLElement {
   setConfig(config) {
@@ -482,6 +518,112 @@ class BestMediaCardEditor extends HTMLElement {
     else this._render();
   }
 
+  _players() {
+    return (this._config.players || []).map((p) => (typeof p === "string" ? { entity: p } : { ...p, entity: p.entity || p.entity_id }));
+  }
+
+  _schema() {
+    const players = this._players();
+    const name = (id) => this._hass?.states[id]?.attributes.friendly_name || id;
+    return [
+      {
+        name: "players",
+        selector: { entity: { multiple: true, filter: { domain: "media_player", integration: "music_assistant" } } },
+      },
+      ...players.map((p) => ({
+        type: "expandable",
+        name: playerKey(p.entity),
+        title: `${p.emoji ? p.emoji + " " : ""}${p.name || name(p.entity)} · max. ${p.max_volume ?? 30} %`,
+        icon: p.icon || "mdi:speaker",
+        schema: [
+          { name: "max_volume", selector: PERCENT(0, 100) },
+          { name: "name", selector: { text: {} } },
+          { name: "emoji", selector: { text: {} } },
+          { name: "icon", selector: { icon: {} } },
+          { name: "image", selector: { text: {} } },
+        ],
+      })),
+      {
+        type: "expandable",
+        name: "",
+        flatten: true,
+        title: "Bedienung",
+        icon: "mdi:gesture-tap",
+        schema: [
+          { name: "default_player", selector: { entity: { domain: "media_player", include_entities: players.map((p) => p.entity) } } },
+          { name: "volume_step", selector: PERCENT(1, 20) },
+          { name: "tap_guard_ms", selector: PERCENT(0, 3000, 100, "ms") },
+          { name: "idle_timeout", selector: PERCENT(0, 600, 10, "s") },
+        ],
+      },
+      {
+        type: "expandable",
+        name: "",
+        flatten: true,
+        title: "Anzeige",
+        icon: "mdi:palette-outline",
+        schema: [
+          {
+            name: "layout",
+            selector: {
+              select: {
+                mode: "dropdown",
+                options: [
+                  { value: "full", label: "Ganze Höhe (mit HA-Kopfzeile)" },
+                  { value: "kiosk", label: "Ganze Höhe (ohne Kopfzeile / Kiosk)" },
+                  { value: "auto", label: "Automatisch" },
+                ],
+              },
+            },
+          },
+          { name: "show_player_names", selector: { boolean: {} } },
+          { name: "show_names", selector: { boolean: {} } },
+          { name: "show_tile_artist", selector: { boolean: {} } },
+          { name: "show_now_playing", selector: { boolean: {} } },
+          { name: "tile_size", selector: PERCENT(100, 500, 10, "px") },
+          { name: "volume_dots", selector: PERCENT(3, 12, 1, "") },
+        ],
+      },
+    ];
+  }
+
+  _data() {
+    const { players, ...rest } = this._config;
+    const data = { ...DEFAULTS, ...rest, players: this._players().map((p) => p.entity) };
+    delete data.layout_height;
+    for (const p of this._players()) {
+      const sec = { max_volume: 30 };
+      PLAYER_FIELDS.forEach((f) => p[f] !== undefined && (sec[f] = p[f]));
+      data[playerKey(p.entity)] = sec;
+    }
+    return data;
+  }
+
+  _changed(value) {
+    const old = Object.fromEntries(this._players().map((p) => [p.entity, p]));
+    const players = (value.players || []).map((id) => {
+      const sec = value[playerKey(id)] || old[id] || {};
+      const p = { entity: id };
+      PLAYER_FIELDS.forEach((f) => {
+        if (sec[f] !== undefined && sec[f] !== "" && sec[f] !== null) p[f] = sec[f];
+      });
+      if (p.max_volume === undefined) p.max_volume = 30;
+      return p;
+    });
+    const cfg = { type: this._config.type, players };
+    for (const [k, v] of Object.entries(value)) {
+      if (k === "players" || k.startsWith("p_") || v === undefined || v === "") continue;
+      if (k in DEFAULTS && JSON.stringify(v) === JSON.stringify(DEFAULTS[k])) continue; // keep YAML short
+      cfg[k] = v;
+    }
+    for (const k of Object.keys(this._config)) {
+      if (!(k in DEFAULTS) && !(k in cfg) && k !== "players") cfg[k] = this._config[k]; // unknown keys stay
+    }
+    this._config = cfg;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: cfg }, bubbles: true, composed: true }));
+    this._render();
+  }
+
   _render() {
     if (!this._hass || !this._config) return;
     if (!this._form) {
@@ -489,23 +631,17 @@ class BestMediaCardEditor extends HTMLElement {
         <div style="display:flex;flex-direction:column;gap:12px">
           <div class="form"></div>
           <p style="margin:0;color:var(--secondary-text-color);font-size:14px">
-            Inhalte, Lautsprecher, Lautstärke-Limits und Anzeige (Kachelgröße, Namen, Rückkehr zur Startseite …)
-            stellst du in der Seitenleiste unter <a href="/bestmediacard">Kinder-Player</a> ein.
+            Ordner und Inhalte pflegst du in der Seitenleiste unter <a href="/bestmediacard">Kinder-Player</a>.
           </p>
         </div>`;
       this._form = document.createElement("ha-form");
-      this._form.computeLabel = (s) => EDITOR_LABELS[s.name] || s.name;
-      this._form.addEventListener("value-changed", (ev) => {
-        const cfg = { ...this._config, ...ev.detail.value };
-        Object.keys(cfg).forEach((k) => (cfg[k] === "" || cfg[k] === undefined) && delete cfg[k]);
-        this._config = cfg;
-        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: cfg }, bubbles: true, composed: true }));
-      });
+      this._form.computeLabel = (s) => EDITOR_LABELS[s.name] || s.title || s.name;
+      this._form.addEventListener("value-changed", (ev) => this._changed(ev.detail.value));
       this.querySelector(".form").appendChild(this._form);
     }
     this._form.hass = this._hass;
-    this._form.schema = EDITOR_SCHEMA;
-    this._form.data = { layout: "full", ...this._config };
+    this._form.schema = this._schema();
+    this._form.data = this._data();
   }
 }
 
@@ -520,6 +656,7 @@ if (!customElements.get("bestmediacard-card")) {
     type: "bestmediacard-card",
     name: "Best Media Card",
     description: "Kinderfreundlicher Player für Hörbücher und Lieder (Music Assistant / Sonos)",
+    preview: false,
   });
   console.info(`%c BESTMEDIACARD %c ${CARD_VERSION} `, "background:#7c4dff;color:#fff", "");
 }

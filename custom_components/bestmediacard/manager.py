@@ -59,19 +59,6 @@ _LOGGER = logging.getLogger(__name__)
 # Schemas
 # --------------------------------------------------------------------------- #
 
-SPEAKER_SCHEMA = vol.Schema(
-    {
-        vol.Required("entity_id"): str,
-        vol.Optional("name", default=""): str,
-        vol.Optional("icon", default=""): str,
-        vol.Optional("image", default=""): str,
-        vol.Optional("max_volume", default=0.3): vol.All(
-            vol.Coerce(float), vol.Range(min=0, max=1)
-        ),
-    },
-    extra=vol.REMOVE_EXTRA,
-)
-
 SOURCE_SCHEMA = vol.Schema(
     {
         vol.Optional("type", default=SOURCE_MANUAL): vol.In(SOURCES),
@@ -99,34 +86,12 @@ NODE_SCHEMA = vol.Schema(
 )
 
 SETTINGS_SCHEMA = vol.Schema(
-    {
-        vol.Optional("volume_step", default=0.05): vol.All(
-            vol.Coerce(float), vol.Range(min=0.01, max=0.5)
-        ),
-        vol.Optional("default_speaker", default=""): str,
-        vol.Optional("default_resume", default=False): bool,
-        vol.Optional("idle_timeout", default=120): vol.All(
-            vol.Coerce(int), vol.Range(min=0, max=3600)
-        ),
-        vol.Optional("tile_size", default=220): vol.All(
-            vol.Coerce(int), vol.Range(min=100, max=500)
-        ),
-        vol.Optional("show_names", default=False): bool,
-        vol.Optional("show_tile_artist", default=False): bool,
-        vol.Optional("show_now_playing", default=True): bool,
-        vol.Optional("volume_dots", default=6): vol.All(
-            vol.Coerce(int), vol.Range(min=3, max=12)
-        ),
-        vol.Optional("tap_guard_ms", default=700): vol.All(
-            vol.Coerce(int), vol.Range(min=0, max=3000)
-        ),
-    },
+    {vol.Optional("default_resume", default=False): bool},
     extra=vol.REMOVE_EXTRA,
 )
 
 CONFIG_SCHEMA = vol.Schema(
     {
-        vol.Optional("speakers", default=list): [SPEAKER_SCHEMA],
         vol.Optional("nodes", default=list): [NODE_SCHEMA],
         vol.Optional("settings", default=dict): SETTINGS_SCHEMA,
     },
@@ -201,7 +166,6 @@ class Manager:
     @callback
     def async_start(self) -> None:
         """Start tracking players."""
-        self._resubscribe()
         self._unsub_interval = async_track_time_interval(
             self.hass, self._on_interval, timedelta(seconds=15)
         )
@@ -230,7 +194,6 @@ class Manager:
         self.config = new
         self._cache.clear()
         await self._store.async_save(self.config)
-        self._resubscribe()
         return self.config
 
     def _save_resume(self) -> None:
@@ -249,12 +212,6 @@ class Manager:
             if node["id"] == node_id:
                 return node
         return None
-
-    def _speaker(self, entity_id: str) -> dict[str, Any]:
-        for spk in self.config["speakers"]:
-            if spk["entity_id"] == entity_id:
-                return spk
-        raise HomeAssistantError("Dieser Lautsprecher ist nicht freigegeben")
 
     def get_mass(self) -> Any:
         """Return the Music Assistant client of the HA integration."""
@@ -393,18 +350,6 @@ class Manager:
     # Card API
     # ------------------------------------------------------------------ #
 
-    def speakers_for_card(self, refresh_token_id: str | None) -> list[dict[str, Any]]:
-        return [
-            {
-                "entity_id": spk["entity_id"],
-                "name": spk["name"],
-                "icon": spk["icon"],
-                "image": self.image_url(spk["image"], refresh_token_id),
-                "max_volume": spk["max_volume"],
-            }
-            for spk in self.config["speakers"]
-        ]
-
     async def browse(
         self, folder_id: str | None, refresh_token_id: str | None
     ) -> dict[str, Any]:
@@ -467,10 +412,6 @@ class Manager:
         return {
             "folder": {"id": folder_id, "parent": folder["parent"] if folder else None},
             "items": items,
-            "speakers": self.speakers_for_card(refresh_token_id),
-            "settings": {
-                k: v for k, v in self.settings.items() if k != "default_resume"
-            },
         }
 
     def _resolve_ref(self, ref: str) -> tuple[str, bool]:
@@ -501,23 +442,22 @@ class Manager:
             raise HomeAssistantError(f"{entity_id} nicht gefunden")
         return float(state.attributes.get("volume_level") or 0)
 
-    async def _clamp(self, entity_id: str, speaker: dict[str, Any]) -> None:
+    async def _clamp(self, entity_id: str, limit: float) -> None:
         """Lower the volume to the limit (only called on card interactions)."""
         try:
             current = self._volume(entity_id)
         except HomeAssistantError:
             return
-        if current > speaker["max_volume"] + 0.005:
-            await self._set_volume(entity_id, speaker["max_volume"])
+        if current > limit + 0.005:
+            await self._set_volume(entity_id, limit)
 
-    async def play(self, entity_id: str, ref: str) -> None:
+    async def play(self, entity_id: str, ref: str, max_volume: float) -> None:
         """Play an item from the card."""
-        speaker = self._speaker(entity_id)
+        queue_id = self.player_id(entity_id)
         uri, resume = self._resolve_ref(ref)
-        await self._clamp(entity_id, speaker)
+        await self._clamp(entity_id, max_volume)
 
         mass = self.get_mass()
-        queue_id = self.player_id(entity_id)
         self._sessions.pop(entity_id, None)
         gen = self._generation.get(entity_id, 0) + 1
         self._generation[entity_id] = gen
@@ -577,6 +517,7 @@ class Manager:
         if self._generation.get(entity_id) != gen:
             return
         self._sessions[entity_id] = Session(key=uri, queue_id=queue_id, uris=uris)
+        self._resubscribe()
 
         if not state:
             return
@@ -597,10 +538,10 @@ class Manager:
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Could not restore position: %s", err)
 
-    async def control(self, entity_id: str, action: str) -> None:
+    async def control(self, entity_id: str, action: str, max_volume: float) -> None:
         """Transport controls from the card."""
-        speaker = self._speaker(entity_id)
-        await self._clamp(entity_id, speaker)
+        self.player_id(entity_id)
+        await self._clamp(entity_id, max_volume)
         service = {
             "play_pause": "media_play_pause",
             "next": "media_next_track",
@@ -611,11 +552,12 @@ class Manager:
             "media_player", service, {"entity_id": entity_id}, blocking=True
         )
 
-    async def volume(self, entity_id: str, direction: str) -> float:
-        """Step the volume, never above the configured limit."""
-        speaker = self._speaker(entity_id)
-        limit = speaker["max_volume"]
-        step = self.settings["volume_step"]
+    async def volume(
+        self, entity_id: str, direction: str, max_volume: float, step: float
+    ) -> float:
+        """Step the volume, never above the limit configured in the card."""
+        self.player_id(entity_id)
+        limit = max_volume
         current = min(self._volume(entity_id), limit)
         if direction == "up":
             new = min(current + step, limit)
@@ -633,7 +575,7 @@ class Manager:
         if self._unsub_state:
             self._unsub_state()
             self._unsub_state = None
-        entity_ids = [s["entity_id"] for s in self.config["speakers"]]
+        entity_ids = list(self._sessions)
         if entity_ids:
             self._unsub_state = async_track_state_change_event(
                 self.hass, entity_ids, self._on_state
@@ -707,19 +649,6 @@ class Manager:
     # ------------------------------------------------------------------ #
     # Panel API
     # ------------------------------------------------------------------ #
-
-    def candidates(self) -> list[dict[str, Any]]:
-        """Music Assistant media players that can be offered to the child."""
-        result = []
-        for ent in er.async_get(self.hass).entities.values():
-            if ent.platform != MA_DOMAIN or ent.domain != "media_player":
-                continue
-            state = self.hass.states.get(ent.entity_id)
-            name = (
-                state.attributes.get("friendly_name") if state else None
-            ) or ent.name or ent.original_name or ent.entity_id
-            result.append({"entity_id": ent.entity_id, "name": name})
-        return sorted(result, key=lambda r: r["name"].lower())
 
     async def search(
         self, query: str, refresh_token_id: str | None

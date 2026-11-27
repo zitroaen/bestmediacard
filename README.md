@@ -10,11 +10,11 @@ Ein kinderfreundlicher Player für Home Assistant: Hörbücher, Hörspiele und L
 - **Kinder-Karte:** nur Bilder, keine Texte, große Tasten, Schutz gegen Mehrfach-Tippen, nach einer gewissen Zeit ohne Bedienung zurück zur Startseite
 - **Ordner:** manuell gepflegt oder **automatisch** aus einer Quelle (Spotify-Playlist, Künstler/Hörspielserie, Album, lokale Bibliothek)
 - **Fortsetzen:** pro Ordner/Eintrag einstellbar (vererbt sich), z. B. Hörspiele an der letzten Stelle fortsetzen, Lieder immer von vorne
-- **Lautsprecher-Freigabe:** nur ausgewählte Player sind für das Kind sichtbar
-- **Lautstärke-Limit pro Lautsprecher:** gilt nur für Bedienung über die Karte. Ist ein Lautsprecher lauter eingestellt, wird er bei der nächsten Aktion auf der Karte (Start, Pause, Weiter, Lauter/Leiser) auf das Limit gesetzt. Was ihr in der Sonos-App oder am Gerät macht, bleibt unberührt.
+- **Player-Schalter:** Das Kind wählt in einem Schiebeschalter zwischen den Playern, die in der Karte konfiguriert sind
+- **Lautstärke-Limit pro Player:** gilt nur für Bedienung über die Karte. Ist ein Player lauter eingestellt, wird er bei der nächsten Aktion auf der Karte (Start, Pause, Weiter, Lauter/Leiser) auf das Limit gesetzt. Was ihr in der Sonos-App oder am Gerät macht, bleibt unberührt.
 - **Titel und Künstler** unter den Kacheln und im Player, jeweils einzeln einschaltbar
 - **Responsiv:** sieht auf Handy, iPad und Desktop ordentlich aus
-- **Eltern-Ansicht** in der Seitenleiste („Kinder-Player“, nur für Admins), mit Suche über Music Assistant
+- **Eltern-Ansicht** in der Seitenleiste („Kinder-Player“, nur für Admins) für Ordner und Inhalte, mit Suche über Music Assistant
 
 ## Voraussetzungen
 
@@ -40,19 +40,38 @@ Seitenleiste → **Kinder-Player**:
   - *Album:* jeder Titel wird eine Kachel
 
   Über *Vorschau laden* blendet ihr einzelne Folgen aus.
-- **Lautsprecher:** Music-Assistant-Player freigeben, Emoji oder Bild vergeben, Maximallautstärke setzen
-- **Einstellungen:** Bedienung (Lautstärke-Schritt, Tipp-Schutz, Rückkehr zur Startseite, Standard-Lautsprecher), Anzeige (Kachelgröße, Namen, Lautstärke-Balken) und Standard fürs Fortsetzen
+- **Einstellungen:** Standard fürs Fortsetzen
 
 Am Ende auf **Speichern** tippen.
 
 ## Karte
 
-Alles lässt sich über die Oberfläche einrichten, YAML ist nicht nötig:
+Dashboard bearbeiten → *Karte hinzufügen* → **Best Media Card**. Alle Einstellungen der Karte gehen im grafischen Editor oder als YAML:
 
-1. Dashboard bearbeiten → *Karte hinzufügen* → **Best Media Card**
-2. Im Karten-Editor optional einen Lautsprecher für dieses Gerät vorauswählen und die Höhe wählen (mit oder ohne HA-Kopfzeile)
+```yaml
+type: custom:bestmediacard-card
+players:                      # Auswahl im Schiebeschalter
+  - entity: media_player.kinderzimmer
+    name: Kinderzimmer        # optional, sonst Name aus HA
+    emoji: "🦁"               # oder icon: mdi:teddy-bear, oder image: /local/kinder/zimmer.jpg
+    max_volume: 30            # Prozent, nur für Bedienung über die Karte
+  - entity: media_player.wohnzimmer
+    emoji: "🐘"
+    max_volume: 25
+default_player: media_player.kinderzimmer
+volume_step: 5                # Prozent pro Tipp
+tap_guard_ms: 700             # Schutz gegen Mehrfach-Tippen
+idle_timeout: 120             # Sekunden bis zurück zur Startseite (0 = nie)
+layout: full                  # full | kiosk (ohne HA-Kopfzeile) | auto
+show_player_names: true       # Namen im Player-Schalter
+show_names: false             # Titel unter den Kacheln
+show_tile_artist: false       # Künstler unter den Kacheln
+show_now_playing: true        # Titel und Künstler im Player
+tile_size: 220                # Mindestbreite der Kacheln in px
+volume_dots: 6
+```
 
-Kachelgröße, Titel/Künstler unter den Kacheln und im Player, Lautstärke-Balken, Schutz gegen Mehrfach-Tippen und die Zeit bis zur Rückkehr auf die Startseite stellst du zentral in der Eltern-Ansicht unter *Einstellungen* ein. Sie gelten für alle Geräte.
+Alle Werte außer `players` sind optional. Die Karte merkt sich pro Gerät den zuletzt gewählten Player.
 
 Am besten legst du ein eigenes Dashboard mit einer Ansicht vom Typ **Panel** an, die nur diese Karte enthält.
 
@@ -74,4 +93,4 @@ Am besten legst du ein eigenes Dashboard mit einer Ansicht vom Typ **Panel** an,
 
 Neue Versionen erscheinen als [GitHub-Releases](https://github.com/zitroaen/bestmediacard/releases), HACS zeigt sie als Update an. Was sich geändert hat, steht im [CHANGELOG](CHANGELOG.md).
 
-Für Maintainer: Version in `manifest.json` und `const.py` hochziehen, CHANGELOG ergänzen, dann einen Tag `vX.Y.Z` pushen. Der Release-Workflow erstellt das Release automatisch.
+Für Maintainer: Version in `manifest.json`, `const.py` und `bestmediacard-card.js` hochziehen und einen Abschnitt im CHANGELOG ergänzen. Nach dem Push auf `main` erstellt der Release-Workflow Tag und Release automatisch.

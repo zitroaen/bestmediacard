@@ -31,14 +31,7 @@ SORTS = ["natural", "year", "year_desc", "source"]
 RESUME_MODES = ["inherit", "on", "off"]
 
 DEFAULT_SETTINGS = {
-    "volume_step": 0.05,
-    "default_speaker": "",
     "default_resume": False,
-    "idle_timeout": 120,
-    "tile_size": 220,
-    "show_names": False,
-    "volume_dots": 6,
-    "tap_guard_ms": 700,
 }
 
 # Separator between folder id and media uri for items of dynamic folders.
