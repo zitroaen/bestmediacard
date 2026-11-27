@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0] - 2026-11-27
+
+### Neu
+- **Ordner als Pop-up:** Ordner öffnen sich als Fenster über der gedimmten Startseite. Ein Tipp daneben schließt sie, Player-Schalter und Player-Leiste bleiben bedienbar.
+- **Ordner-Kopfzeile mit Bilder-Pfad:** großer Zurück-Pfeil und eine Kette aus Mini-Covers (Haus › Ordner › Unterordner), jedes Bild antippbar. Fenster und Kopfzeile sind in der Farbe des Ordner-Covers getönt.
+- **Kapitel:** Knopf in der Player-Leiste zeigt die Titel des laufenden Albums bzw. Hörbuchs (aktuelles hervorgehoben). Ein Tipp springt dorthin. Abschaltbar mit `show_chapters: false`.
+
 ## [0.4.0] - 2026-11-27
 
 ### Neu

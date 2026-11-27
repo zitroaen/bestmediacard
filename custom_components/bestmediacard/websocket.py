@@ -131,6 +131,39 @@ async def ws_transfer(hass, connection, msg) -> None:
     )
 
 
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/chapters", vol.Required("entity_id"): str}
+)
+@websocket_api.async_response
+async def ws_chapters(hass, connection, msg) -> None:
+    await _run(
+        hass,
+        connection,
+        msg,
+        lambda m: m.chapters(msg["entity_id"], connection.refresh_token_id),
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/jump",
+        vol.Required("entity_id"): str,
+        vol.Required("index"): vol.All(vol.Coerce(int), vol.Range(min=0)),
+        vol.Optional("max_volume", default=0.3): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=1)
+        ),
+    }
+)
+@websocket_api.async_response
+async def ws_jump(hass, connection, msg) -> None:
+    await _run(
+        hass,
+        connection,
+        msg,
+        lambda m: m.jump(msg["entity_id"], msg["index"], msg["max_volume"]),
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Parent panel (admin only)
 # --------------------------------------------------------------------------- #
@@ -192,6 +225,8 @@ def async_register(hass: HomeAssistant) -> None:
         ws_control,
         ws_volume,
         ws_transfer,
+        ws_chapters,
+        ws_jump,
         ws_config_get,
         ws_config_save,
         ws_search,

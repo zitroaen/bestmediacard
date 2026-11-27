@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.4.0";
+const CARD_VERSION = "0.5.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -12,6 +12,8 @@ const P = {
   volUp: "M3,9H7L12,4V20L7,15H3V9M14,11H17V8H19V11H22V13H19V16H17V13H14V11Z",
   music: "M21,3V15.5A3.5,3.5 0 0,1 17.5,19A3.5,3.5 0 0,1 14,15.5A3.5,3.5 0 0,1 17.5,12C18.04,12 18.55,12.12 19,12.34V6.47L9,8.6V17.5A3.5,3.5 0 0,1 5.5,21A3.5,3.5 0 0,1 2,17.5A3.5,3.5 0 0,1 5.5,14C6.04,14 6.55,14.12 7,14.34V6L21,3Z",
   folder: "M20,6H12L10,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8A2,2 0 0,0 20,6Z",
+  list: "M7,13V11H21V13H7M7,19V17H21V19H7M7,7V5H21V7H7M3,8V5H2V4H4V8H3M2,17V16H5V20H2V19H4V18.5H3V17.5H4V17H2M4.25,10A0.75,0.75 0 0,1 5,10.75C5,10.95 4.92,11.14 4.79,11.27L3.12,13H5V14H2V13.08L4,11H2V10H4.25Z",
+  chevron: "M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z",
   speaker: "M12,12A3,3 0 0,0 9,15A3,3 0 0,0 12,18A3,3 0 0,0 15,15A3,3 0 0,0 12,12M12,20A5,5 0 0,1 7,15A5,5 0 0,1 12,10A5,5 0 0,1 17,15A5,5 0 0,1 12,20M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8C10.89,8 10,7.1 10,6C10,4.89 10.89,4 12,4M17,2H7C5.89,2 5,2.89 5,4V20A2,2 0 0,0 7,22H17A2,2 0 0,0 19,20V4C19,2.89 18.1,2 17,2Z",
 };
 const icon = (p) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></svg>`;
@@ -25,6 +27,7 @@ const DEFAULTS = {
   show_player_names: true,
   columns: 0,
   button_size: 100,
+  show_chapters: true,
   cover_size: 100,
   volume_step: 5,
   idle_timeout: 120,
@@ -88,6 +91,38 @@ const STYLE = `
   .seg.nolabel .label { display:none; }
   @container (max-width: 480px) { .seg:has(.face) .label { display:none; } }
   .hint { grid-column:1/-1; text-align:center; padding:40px 16px; color: var(--secondary-text-color); font-size: var(--font); }
+
+  /* ---------- folder pop-up */
+  .stage { position:relative; flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .sheet-wrap { position:absolute; inset: calc(var(--gap) * -.4); z-index:5; display:flex; padding: calc(var(--gap) * .4);
+                background: rgba(0,0,0,.38); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+                border-radius: calc(var(--radius) * 1.2); animation: fade .18s; }
+  .sheet-wrap.hidden { display:none; }
+  .sheet { --tint: var(--primary-color); flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden;
+           border-radius: calc(var(--radius) * 1.2); background: var(--card-background-color);
+           border: 4px solid var(--tint); box-shadow: 0 12px 40px rgba(0,0,0,.35); animation: pop .22s ease-out;
+           transition: border-color .3s; }
+  .shead { flex:none; display:flex; align-items:center; gap: var(--gap); padding: calc(var(--gap) * .6);
+           background: var(--tint); background: color-mix(in srgb, var(--tint) 38%, var(--card-background-color));
+           transition: background .3s; }
+  .shead .nav { background: var(--card-background-color); box-shadow: 0 2px 6px rgba(0,0,0,.15); }
+  .crumbs { flex:1; min-width:0; display:flex; align-items:center; gap: calc(var(--gap) * .35); overflow-x:auto; scrollbar-width:none; }
+  .crumbs::-webkit-scrollbar { display:none; }
+  .crumb { flex:none; border:none; padding:0; background:none; display:flex; align-items:center; gap: calc(var(--gap) * .6);
+           color: var(--primary-text-color); }
+  .crumb .ci { width: calc(var(--nav) * .72); height: calc(var(--nav) * .72); border-radius: calc(var(--radius) * .55);
+               overflow:hidden; display:flex; align-items:center; justify-content:center; opacity:.8;
+               background: var(--card-background-color); box-shadow: 0 2px 6px rgba(0,0,0,.15); }
+  .crumb .ci img { width:100%; height:100%; object-fit:cover; }
+  .crumb .ci svg { width:62%; height:62%; fill: var(--primary-text-color); }
+  .crumb.cur .ci { width: calc(var(--nav) * 1.1); height: calc(var(--nav) * 1.1); opacity:1;
+                   box-shadow: 0 0 0 4px var(--card-background-color), 0 3px 10px rgba(0,0,0,.25); }
+  .crumb .cn { font-size: calc(var(--font) * 1.15); font-weight:700; white-space:nowrap; }
+  .crumb:active .ci { transform: scale(.94); }
+  .sep { flex:none; display:flex; }
+  .sep svg { width: calc(var(--nav) * .4); height: calc(var(--nav) * .4); fill: var(--primary-text-color); opacity:.45; }
+  .grid.sub { padding: var(--gap); }
+  @keyframes pop { from { transform: scale(.94) translateY(12px); opacity:0; } to { transform:none; opacity:1; } }
 
   /* ---------- tiles */
   .grid { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
@@ -153,6 +188,19 @@ const STYLE = `
   .zoom .zt { color:#fff; text-align:center; max-width: min(86vw, 74vh); }
   .zoom .zt b { display:block; font-size: clamp(18px, 3vmin, 30px); }
   .zoom .zt span { font-size: clamp(14px, 2.4vmin, 22px); opacity:.8; }
+  .chaps { width: min(92vw, 720px); max-height: 80vh; overflow-y:auto; display:flex; flex-direction:column; gap:8px;
+           padding:14px; border-radius:24px; background: var(--card-background-color); box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  .chrow { display:flex; align-items:center; gap:14px; padding:10px 14px; border:none; border-radius:16px; text-align:left;
+           background: var(--secondary-background-color); color: var(--primary-text-color); font-size: clamp(15px, 2.2vmin, 20px); }
+  .chrow .num { flex:none; width:44px; height:44px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+                font-weight:700; background: var(--card-background-color); }
+  .chrow .cname { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .chrow .dur { flex:none; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+  .chrow.cur { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .chrow.cur .num { color: var(--primary-color); }
+  .chrow.cur .dur { color: inherit; opacity:.85; }
+  .chrow:active { transform: scale(.98); }
+  .chapbtn.hidden { display:none; }
   @keyframes fade { from { opacity:0; } to { opacity:1; } }
 
   .shake { animation: shake .4s; }
@@ -163,7 +211,8 @@ class BestMediaCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this._stack = []; // folder ids
+    this._stack = []; // open folders: {id, name, image}
+    this._subItems = null;
     this._items = [];
     this._speaker = null;
     this._lastTap = 0;
@@ -230,11 +279,20 @@ class BestMediaCard extends HTMLElement {
       <ha-card>
         <div class="wrap">
           <div class="top">
-            <button class="nav back hidden" data-act="back" aria-label="Zurück">${icon(P.back)}</button>
-            <button class="nav home hidden" data-act="home" aria-label="Start">${icon(P.home)}</button>
             <div class="seg" role="tablist"></div>
           </div>
-          <div class="grid"></div>
+          <div class="stage">
+            <div class="grid main"></div>
+            <div class="sheet-wrap hidden" data-act="close">
+              <div class="sheet" data-act="noop">
+                <div class="shead">
+                  <button class="nav back" data-act="back" aria-label="Zurück">${icon(P.back)}</button>
+                  <div class="crumbs"></div>
+                </div>
+                <div class="grid sub"></div>
+              </div>
+            </div>
+          </div>
           <div class="player">
             <button class="np" data-act="zoom" aria-label="Cover groß anzeigen"></button>
             <div class="side">
@@ -244,6 +302,7 @@ class BestMediaCard extends HTMLElement {
               <button class="ctl" data-act="previous" aria-label="Zurück">${icon(P.prev)}</button>
               <button class="ctl main" data-act="play_pause" aria-label="Play/Pause">${icon(P.play)}</button>
               <button class="ctl" data-act="next" aria-label="Weiter">${icon(P.next)}</button>
+              <button class="ctl chapbtn" data-act="chapters" aria-label="Kapitel">${icon(P.list)}</button>
             </div>
             <div class="volume">
               <button class="ctl" data-act="vol_down" aria-label="Leiser">${icon(P.volDown)}</button>
@@ -254,6 +313,7 @@ class BestMediaCard extends HTMLElement {
             </div>
           </div>
           <div class="zoom hidden" data-act="unzoom"></div>
+          <div class="zoom chapwrap hidden" data-act="unchap"><div class="chaps" data-act="noop"></div></div>
         </div>
       </ha-card>`;
     this._applyConfig();
@@ -269,9 +329,11 @@ class BestMediaCard extends HTMLElement {
     wrap.style.setProperty("--tile", `${this._opt("tile_size")}px`);
     wrap.style.setProperty("--bs", Number(this._opt("button_size")) / 100);
     wrap.style.setProperty("--cs", Number(this._opt("cover_size")) / 100);
+    this.shadowRoot.querySelector(".chapbtn")?.classList.toggle("hidden", !this._opt("show_chapters"));
     const cols = Number(this._opt("columns"));
-    const grid = this.shadowRoot.querySelector(".grid");
-    if (grid) grid.style.gridTemplateColumns = cols > 0 ? `repeat(${cols}, minmax(0, 1fr))` : "";
+    this.shadowRoot.querySelectorAll(".grid").forEach((grid) => {
+      grid.style.gridTemplateColumns = cols > 0 ? `repeat(${cols}, minmax(0, 1fr))` : "";
+    });
   }
 
   _$(sel) {
@@ -283,14 +345,21 @@ class BestMediaCard extends HTMLElement {
   async _load(folderId) {
     try {
       const res = await this._hass.callWS({ type: "bestmediacard/browse", folder_id: folderId });
-      this._items = res.items;
+      if (folderId) {
+        // ignore late answers for folders that are no longer open
+        if (this._stack[this._stack.length - 1]?.id !== folderId) return;
+        this._subItems = res.items;
+      } else {
+        this._items = res.items;
+      }
       this._pickSpeaker();
       this._renderSpeakers();
       this._renderGrid();
+      this._renderSheet();
       this._updatePlayer(true);
     } catch (err) {
       console.error("bestmediacard browse", err);
-      this._shake(this._$(".grid"));
+      this._shake(this._$(folderId ? ".sheet" : ".grid.main"));
     }
   }
 
@@ -328,24 +397,14 @@ class BestMediaCard extends HTMLElement {
                   ${face}<span class="label">${esc(name)}</span></button>`;
       })
       .join("");
-    this._$(".back").classList.toggle("hidden", this._stack.length === 0);
-    this._$(".home").classList.toggle("hidden", this._stack.length < 2);
-    this._$(".top").style.display = players.length > 1 || this._stack.length ? "flex" : "none";
+    this._$(".top").style.display = players.length > 1 ? "flex" : "none";
   }
 
-  _renderGrid() {
-    const grid = this._$(".grid");
-    if (!this._players.length) {
-      grid.innerHTML = `<div class="hint">Bitte in der Kartenkonfiguration mindestens einen Player auswählen.</div>`;
-      return;
-    }
-    if (!this._items.length) {
-      grid.innerHTML = `<div class="empty">${icon(P.music)}</div>`;
-      return;
-    }
+  _tiles(items) {
+    if (!items.length) return `<div class="empty">${icon(P.music)}</div>`;
     const showName = !!this._opt("show_names");
     const showArtist = !!this._opt("show_tile_artist");
-    grid.innerHTML = this._items
+    return items
       .map((it) => {
         const img = it.image
           ? `<img src="${esc(it.image)}" loading="lazy" draggable="false" alt="">`
@@ -357,7 +416,85 @@ class BestMediaCard extends HTMLElement {
                   <div class="cover">${img}</div>${name}${artist}</button>`;
       })
       .join("");
-    grid.scrollTop = 0;
+  }
+
+  _renderGrid() {
+    const grid = this._$(".grid.main");
+    grid.innerHTML = this._players.length
+      ? this._tiles(this._items)
+      : `<div class="hint">Bitte in der Kartenkonfiguration mindestens einen Player auswählen.</div>`;
+  }
+
+  /** Folder pop-up: header with back arrow + picture breadcrumb, tinted in the folder's colour. */
+  _renderSheet() {
+    const wrap = this._$(".sheet-wrap");
+    const open = this._stack.length > 0;
+    const wasHidden = wrap.classList.contains("hidden");
+    wrap.classList.toggle("hidden", !open);
+    if (!open) return;
+    if (wasHidden) {
+      const sheet = this._$(".sheet");
+      sheet.style.animation = "none";
+      void sheet.offsetWidth;
+      sheet.style.animation = "";
+    }
+
+    const showName = !!this._opt("show_names");
+    const crumbImg = (f) =>
+      f.image ? `<img src="${esc(f.image)}" alt="" draggable="false">` : icon(f.home ? P.home : P.folder);
+    const path = [{ home: true, name: "" }, ...this._stack];
+    this._$(".crumbs").innerHTML = path
+      .map((f, i) => {
+        const cur = i === path.length - 1;
+        const sep = i ? `<span class="sep">${icon(P.chevron)}</span>` : "";
+        return `${sep}<button class="crumb ${cur ? "cur" : ""} ${f.home ? "home" : ""}" data-act="crumb" data-i="${i - 1}"
+                  aria-label="${esc(f.home ? "Start" : f.name)}">
+                  <span class="ci">${crumbImg(f)}</span>${cur && showName && f.name ? `<span class="cn">${esc(f.name)}</span>` : ""}
+                </button>`;
+      })
+      .join("");
+    const crumbs = this._$(".crumbs");
+    crumbs.scrollLeft = crumbs.scrollWidth;
+
+    const sub = this._$(".grid.sub");
+    const key = `${this._stack[this._stack.length - 1].id}|${(this._subItems || []).length}`;
+    sub.innerHTML = this._subItems ? this._tiles(this._subItems) : "";
+    if (sub.dataset.key !== key) sub.scrollTop = 0;
+    sub.dataset.key = key;
+
+    this._tint(this._stack[this._stack.length - 1].image);
+  }
+
+  /** Average colour of the folder cover (same-origin via the HA image proxy). */
+  _tint(url) {
+    const sheet = this._$(".sheet");
+    this._tints = this._tints || {};
+    const apply = (c) => sheet.style.setProperty("--tint", c || "var(--primary-color)");
+    if (!url) return apply(null);
+    if (url in this._tints) return apply(this._tints[url]);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = c.height = 8;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0, 8, 8);
+        const d = ctx.getImageData(0, 0, 8, 8).data;
+        let r = 0, g = 0, b = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          r += d[i];
+          g += d[i + 1];
+          b += d[i + 2];
+        }
+        const n = d.length / 4;
+        this._tints[url] = `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})`;
+      } catch (e) {
+        this._tints[url] = null;
+      }
+      if (this._stack[this._stack.length - 1]?.image === url) apply(this._tints[url]);
+    };
+    img.onerror = () => (this._tints[url] = null);
+    img.src = url;
   }
 
   _updatePlayer(force = false) {
@@ -431,9 +568,9 @@ class BestMediaCard extends HTMLElement {
     const act = el.dataset.act;
     const now = Date.now();
     // Toddler protection: ignore rapid repeated taps on play/transport.
-    const guard = ["play", "play_pause", "next", "previous"].includes(act)
+    const guard = ["play", "play_pause", "next", "previous", "jump"].includes(act)
       ? Number(this._opt("tap_guard_ms"))
-      : ["zoom", "unzoom", "noop"].includes(act) ? 0 : 250;
+      : ["zoom", "unzoom", "noop", "close", "chapters", "unchap"].includes(act) ? 0 : 250;
     if (now - this._lastTap < guard) return;
     this._lastTap = now;
 
@@ -447,17 +584,37 @@ class BestMediaCard extends HTMLElement {
         break;
       case "noop":
         break;
-      case "open":
-        this._stack.push(el.dataset.id);
-        this._load(el.dataset.id);
+      case "chapters":
+        this._openChapters();
         break;
+      case "unchap":
+        this._$(".chapwrap").classList.add("hidden");
+        break;
+      case "jump":
+        this._$(".chapwrap").classList.add("hidden");
+        this._call(el, { type: "bestmediacard/jump", index: Number(el.dataset.i) });
+        break;
+      case "open": {
+        const list = this._stack.length ? this._subItems || [] : this._items;
+        const it = list.find((x) => x.id === el.dataset.id) || { id: el.dataset.id };
+        this._stack.push({ id: it.id, name: it.name, image: it.image });
+        this._subItems = null;
+        this._renderSheet();
+        this._load(it.id);
+        break;
+      }
       case "back":
         this._stack.pop();
-        this._load(this._stack[this._stack.length - 1] ?? null);
+        this._goto();
         break;
+      case "crumb":
+        this._stack = this._stack.slice(0, Number(el.dataset.i) + 1);
+        this._goto();
+        break;
+      case "close":
       case "home":
         this._stack = [];
-        this._load(null);
+        this._goto();
         break;
       case "speaker": {
         const previous = this._speaker;
@@ -489,6 +646,42 @@ class BestMediaCard extends HTMLElement {
     this.shadowRoot.querySelectorAll(".tile.active").forEach((t) => t.classList.remove("active"));
     el.classList.add("active");
     await this._call(el, { type: "bestmediacard/play", ref: el.dataset.id });
+  }
+
+  async _openChapters() {
+    if (!this._speaker) return;
+    const wrap = this._$(".chapwrap");
+    const box = this._$(".chaps");
+    box.innerHTML = `<div class="hint">…</div>`;
+    wrap.classList.remove("hidden");
+    try {
+      const res = await this._hass.callWS({ type: "bestmediacard/chapters", entity_id: this._speaker });
+      const fmt = (sec) => {
+        if (!sec) return "";
+        const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = Math.floor(sec % 60);
+        return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
+      };
+      box.innerHTML = res.items.length
+        ? res.items
+            .map(
+              (c) => `<button class="chrow ${c.index === res.index ? "cur" : ""}" data-act="jump" data-i="${c.index}">
+                <span class="num">${c.index + 1}</span><span class="cname">${esc(c.name)}</span><span class="dur">${fmt(c.duration)}</span>
+              </button>`
+            )
+            .join("")
+        : `<div class="hint">${icon(P.music)}</div>`;
+      box.querySelector(".chrow.cur")?.scrollIntoView({ block: "center" });
+    } catch (err) {
+      console.error("bestmediacard chapters", err);
+      wrap.classList.add("hidden");
+      this._shake(this._$(".chapbtn"));
+    }
+  }
+
+  _goto() {
+    this._subItems = null;
+    this._renderSheet();
+    if (this._stack.length) this._load(this._stack[this._stack.length - 1].id);
   }
 
   _renderZoom() {
@@ -553,7 +746,7 @@ class BestMediaCard extends HTMLElement {
     this._idle = setTimeout(() => {
       if (this._stack.length) {
         this._stack = [];
-        this._load(null);
+        this._goto();
       }
     }, secs * 1000);
   }
@@ -583,6 +776,7 @@ const EDITOR_LABELS = {
   show_now_playing: "Titel und Künstler im Player (was gerade läuft)",
   tile_size: "Kachelgröße (Mindestbreite, bestimmt die Spaltenzahl automatisch)",
   button_size: "Größe der Knöpfe",
+  show_chapters: "Kapitel-Knopf (Titel des laufenden Albums anzeigen und anspringen)",
   cover_size: "Größe des Covers in der Player-Leiste",
   columns: "Feste Anzahl Spalten (0 = automatisch nach Kachelgröße)",
   follow_music: "Musik wandert mit, wenn ein anderer Player gewählt wird",
@@ -665,6 +859,7 @@ class BestMediaCardEditor extends HTMLElement {
           { name: "show_names", selector: { boolean: {} } },
           { name: "show_tile_artist", selector: { boolean: {} } },
           { name: "show_now_playing", selector: { boolean: {} } },
+          { name: "show_chapters", selector: { boolean: {} } },
           { name: "tile_size", selector: PERCENT(100, 500, 10, "px") },
           { name: "columns", selector: PERCENT(0, 10, 1, "") },
           { name: "button_size", selector: PERCENT(50, 200, 5) },

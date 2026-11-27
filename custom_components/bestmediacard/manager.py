@@ -562,6 +562,39 @@ class Manager:
         self._resubscribe()
         return True
 
+    async def chapters(
+        self, entity_id: str, refresh_token_id: str | None
+    ) -> dict[str, Any]:
+        """Tracks in the current queue (chapters of an audiobook album)."""
+        queue_id = self.player_id(entity_id)
+        mass = self.get_mass()
+        queue = mass.player_queues.get(queue_id)
+        try:
+            items = await mass.player_queues.get_queue_items(queue_id, limit=500)
+        except Exception as err:  # noqa: BLE001
+            raise HomeAssistantError(f"Warteschlange nicht lesbar: {err}") from err
+        return {
+            "index": getattr(queue, "current_index", None),
+            "items": [
+                {
+                    "index": i,
+                    "name": getattr(getattr(it, "media_item", None), "name", None)
+                    or getattr(it, "name", ""),
+                    "duration": getattr(it, "duration", None),
+                }
+                for i, it in enumerate(items)
+            ],
+        }
+
+    async def jump(self, entity_id: str, index: int, max_volume: float) -> None:
+        """Jump to a chapter (queue index)."""
+        queue_id = self.player_id(entity_id)
+        await self._clamp(entity_id, max_volume)
+        try:
+            await self.get_mass().player_queues.play_index(queue_id, index)
+        except Exception as err:  # noqa: BLE001
+            raise HomeAssistantError(f"Sprung fehlgeschlagen: {err}") from err
+
     async def control(self, entity_id: str, action: str, max_volume: float) -> None:
         """Transport controls from the card."""
         self.player_id(entity_id)
