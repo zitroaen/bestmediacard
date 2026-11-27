@@ -10,7 +10,7 @@ Ein kinderfreundlicher Player für Home Assistant: Hörbücher, Hörspiele und L
 - **Kinder-Karte:** nur Bilder, keine Texte, große Tasten, Schutz gegen Mehrfach-Tippen, nach einer gewissen Zeit ohne Bedienung zurück zur Startseite
 - **Ordner:** manuell gepflegt oder **automatisch** aus einer Quelle (Spotify-Playlist, Künstler/Hörspielserie, Album, lokale Bibliothek)
 - **Fortsetzen:** pro Ordner/Eintrag einstellbar (vererbt sich), z. B. Hörspiele an der letzten Stelle fortsetzen, Lieder immer von vorne
-- **Player-Schalter:** Das Kind wählt in einem Schiebeschalter zwischen den Playern, die in der Karte konfiguriert sind
+- **Player-Schalter:** Das Kind wählt in einem Schiebeschalter zwischen den Playern, die in der Karte konfiguriert sind. Auf Wunsch zieht die laufende Musik mit in den neuen Raum.
 - **Lautstärke-Limit pro Player:** gilt nur für Bedienung über die Karte. Ist ein Player lauter eingestellt, wird er bei der nächsten Aktion auf der Karte (Start, Pause, Weiter, Lauter/Leiser) auf das Limit gesetzt. Was ihr in der Sonos-App oder am Gerät macht, bleibt unberührt.
 - **Titel und Künstler** unter den Kacheln und im Player, jeweils einzeln einschaltbar
 - **Responsiv:** sieht auf Handy, iPad und Desktop ordentlich aus
@@ -59,6 +59,7 @@ players:                      # Auswahl im Schiebeschalter
     emoji: "🐘"
     max_volume: 25
 default_player: media_player.kinderzimmer
+follow_music: true            # laufende Musik zieht beim Raumwechsel mit
 volume_step: 5                # Prozent pro Tipp
 tap_guard_ms: 700             # Schutz gegen Mehrfach-Tippen
 idle_timeout: 120             # Sekunden bis zurück zur Startseite (0 = nie)
@@ -67,7 +68,8 @@ show_player_names: true       # Namen im Player-Schalter
 show_names: false             # Titel unter den Kacheln
 show_tile_artist: false       # Künstler unter den Kacheln
 show_now_playing: true        # Titel und Künstler im Player
-tile_size: 220                # Mindestbreite der Kacheln in px
+tile_size: 220                # Kachelgröße: Mindestbreite in px (Spalten automatisch)
+columns: 0                    # oder feste Anzahl Spalten (0 = automatisch)
 volume_dots: 6
 ```
 

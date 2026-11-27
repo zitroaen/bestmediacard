@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0] - 2026-11-27
+
+### Neu
+- **Musik wandert mit:** Wird im Player-Schalter ein anderer Raum gewählt, zieht die laufende Wiedergabe auf Wunsch mit (Warteschlange und Position über Music Assistant). Der Ziel-Player wird dabei vorher auf seine Maximallautstärke begrenzt. Einstellbar mit `follow_music: true`.
+- **Feste Spaltenzahl** (`columns`) als Alternative zur Kachelgröße. `tile_size` (Mindestbreite in px) bestimmt die Spalten weiterhin automatisch, wenn `columns` 0 ist.
+
 ## [0.2.0] - 2026-11-27
 
 ### Neu

@@ -111,6 +111,26 @@ async def ws_volume(hass, connection, msg) -> None:
     )
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/transfer",
+        vol.Required("source"): str,
+        vol.Required("target"): str,
+        vol.Optional("max_volume", default=0.3): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=1)
+        ),
+    }
+)
+@websocket_api.async_response
+async def ws_transfer(hass, connection, msg) -> None:
+    await _run(
+        hass,
+        connection,
+        msg,
+        lambda m: m.transfer(msg["source"], msg["target"], msg["max_volume"]),
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Parent panel (admin only)
 # --------------------------------------------------------------------------- #
@@ -171,6 +191,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_play,
         ws_control,
         ws_volume,
+        ws_transfer,
         ws_config_get,
         ws_config_save,
         ws_search,

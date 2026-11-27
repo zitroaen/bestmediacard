@@ -538,6 +538,30 @@ class Manager:
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Could not restore position: %s", err)
 
+    async def transfer(self, source: str, target: str, max_volume: float) -> bool:
+        """Move the current queue from one player to another (music follows the child)."""
+        if source == target:
+            return False
+        source_queue = self.player_id(source)
+        target_queue = self.player_id(target)
+        state = self.hass.states.get(source)
+        if state is None or state.state not in ("playing", "paused"):
+            return False
+        await self._clamp(target, max_volume)
+        try:
+            await self.get_mass().player_queues.transfer(
+                source_queue, target_queue, auto_play=state.state == "playing"
+            )
+        except Exception as err:  # noqa: BLE001
+            raise HomeAssistantError(f"Umziehen fehlgeschlagen: {err}") from err
+        session = self._sessions.pop(source, None)
+        if session is not None:
+            session.queue_id = target_queue
+            self._sessions[target] = session
+        self._generation[source] = self._generation.get(source, 0) + 1
+        self._resubscribe()
+        return True
+
     async def control(self, entity_id: str, action: str, max_volume: float) -> None:
         """Transport controls from the card."""
         self.player_id(entity_id)

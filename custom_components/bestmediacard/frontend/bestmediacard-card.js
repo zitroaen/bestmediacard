@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.2.0";
+const CARD_VERSION = "0.3.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -21,7 +21,9 @@ const LS_KEY = "bestmediacard.speaker";
 const DEFAULTS = {
   players: [],
   default_player: "",
+  follow_music: false,
   show_player_names: true,
+  columns: 0,
   volume_step: 5,
   idle_timeout: 120,
   show_names: false,
@@ -247,6 +249,9 @@ class BestMediaCard extends HTMLElement {
     const layout = this._opt("layout");
     wrap.style.height = this._config.height || LAYOUT_HEIGHT[layout] || LAYOUT_HEIGHT.full;
     wrap.style.setProperty("--tile", `${this._opt("tile_size")}px`);
+    const cols = Number(this._opt("columns"));
+    const grid = this.shadowRoot.querySelector(".grid");
+    if (grid) grid.style.gridTemplateColumns = cols > 0 ? `repeat(${cols}, minmax(0, 1fr))` : "";
   }
 
   _$(sel) {
@@ -411,8 +416,10 @@ class BestMediaCard extends HTMLElement {
         this._stack = [];
         this._load(null);
         break;
-      case "speaker":
+      case "speaker": {
+        const previous = this._speaker;
         this._speaker = el.dataset.id;
+        if (this._opt("follow_music") && previous && previous !== this._speaker) this._transfer(previous, this._speaker);
         try {
           window.localStorage.setItem(LS_KEY, this._speaker);
         } catch (e) {
@@ -421,6 +428,7 @@ class BestMediaCard extends HTMLElement {
         this._renderSpeakers();
         this._updatePlayer(true);
         break;
+      }
       case "play":
         this._play(el);
         break;
@@ -438,6 +446,21 @@ class BestMediaCard extends HTMLElement {
     this.shadowRoot.querySelectorAll(".tile.active").forEach((t) => t.classList.remove("active"));
     el.classList.add("active");
     await this._call(el, { type: "bestmediacard/play", ref: el.dataset.id });
+  }
+
+  async _transfer(source, target) {
+    const p = this._players.find((x) => x.entity === target) || {};
+    try {
+      await this._hass.callWS({
+        type: "bestmediacard/transfer",
+        source,
+        target,
+        max_volume: Math.min(Math.max(Number(p.max_volume ?? 30), 0), 100) / 100,
+      });
+    } catch (err) {
+      console.error("bestmediacard transfer", err);
+      this._shake(this._$(".seg"));
+    }
   }
 
   async _call(el, msg) {
@@ -501,7 +524,9 @@ const EDITOR_LABELS = {
   show_names: "Titel unter den Kacheln",
   show_tile_artist: "Künstler unter den Kacheln",
   show_now_playing: "Titel und Künstler im Player (was gerade läuft)",
-  tile_size: "Kachelgröße (Mindestbreite)",
+  tile_size: "Kachelgröße (Mindestbreite, bestimmt die Spaltenzahl automatisch)",
+  columns: "Feste Anzahl Spalten (0 = automatisch nach Kachelgröße)",
+  follow_music: "Musik wandert mit, wenn ein anderer Player gewählt wird",
   volume_dots: "Anzahl Lautstärke-Balken",
 };
 const PLAYER_FIELDS = ["name", "emoji", "icon", "image", "max_volume"];
@@ -550,6 +575,7 @@ class BestMediaCardEditor extends HTMLElement {
         title: "Bedienung",
         icon: "mdi:gesture-tap",
         schema: [
+          { name: "follow_music", selector: { boolean: {} } },
           { name: "default_player", selector: { entity: { domain: "media_player", include_entities: players.map((p) => p.entity) } } },
           { name: "volume_step", selector: PERCENT(1, 20) },
           { name: "tap_guard_ms", selector: PERCENT(0, 3000, 100, "ms") },
@@ -581,6 +607,7 @@ class BestMediaCardEditor extends HTMLElement {
           { name: "show_tile_artist", selector: { boolean: {} } },
           { name: "show_now_playing", selector: { boolean: {} } },
           { name: "tile_size", selector: PERCENT(100, 500, 10, "px") },
+          { name: "columns", selector: PERCENT(0, 10, 1, "") },
           { name: "volume_dots", selector: PERCENT(3, 12, 1, "") },
         ],
       },
