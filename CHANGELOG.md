@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.1] - 2026-11-27
+
+### Behoben
+- Integration ließ sich nicht laden (`NameError: name 'URI' is not defined`)
+- Neue Import-Prüfung in der GitHub-Pipeline, damit solche Fehler vor einem Release auffallen
+
 ## [0.10.0] - 2026-11-27
 
 ### Neu

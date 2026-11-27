@@ -57,6 +57,44 @@ except ImportError:  # pragma: no cover
 
 _LOGGER = logging.getLogger(__name__)
 
+_SPOTIFY_TYPES = {"track", "album", "playlist", "artist", "show", "episode", "audiobook", "chapter"}
+
+
+def normalize_uri(uri: str) -> str:
+    """Turn pasted links into clean Music Assistant URIs.
+
+    https://open.spotify.com/intl-de/playlist/ID?si=…  -> spotify://playlist/ID
+    spotify:playlist:ID / spotify:user:x:playlist:ID   -> spotify://playlist/ID
+    Other http(s) links lose their tracking query string.
+    """
+    uri = (uri or "").strip()
+    if not uri:
+        return uri
+    low = uri.lower()
+    if low.startswith(("http://", "https://")):
+        parsed = urlparse(uri)
+        host = (parsed.hostname or "").lower()
+        if host.endswith("spotify.com"):
+            parts = [
+                p
+                for p in parsed.path.split("/")
+                if p and not p.startswith("intl-") and p not in ("embed", "user")
+            ]
+            for i, part in enumerate(parts[:-1]):
+                if part in _SPOTIFY_TYPES:
+                    return f"spotify://{part}/{parts[i + 1]}"
+        return uri.split("?", 1)[0].split("#", 1)[0]
+    if low.startswith("spotify:") and not low.startswith("spotify://"):
+        parts = uri.split(":")
+        for i, part in enumerate(parts[:-1]):
+            if part in _SPOTIFY_TYPES:
+                return f"spotify://{part}/{parts[i + 1].split('?')[0]}"
+    return uri
+
+
+URI = vol.All(str, normalize_uri)
+
+
 # --------------------------------------------------------------------------- #
 # Schemas
 # --------------------------------------------------------------------------- #
@@ -106,42 +144,6 @@ CONFIG_SCHEMA = vol.Schema(
 )
 
 
-_SPOTIFY_TYPES = {"track", "album", "playlist", "artist", "show", "episode", "audiobook", "chapter"}
-
-
-def normalize_uri(uri: str) -> str:
-    """Turn pasted links into clean Music Assistant URIs.
-
-    https://open.spotify.com/intl-de/playlist/ID?si=…  -> spotify://playlist/ID
-    spotify:playlist:ID / spotify:user:x:playlist:ID   -> spotify://playlist/ID
-    Other http(s) links lose their tracking query string.
-    """
-    uri = (uri or "").strip()
-    if not uri:
-        return uri
-    low = uri.lower()
-    if low.startswith(("http://", "https://")):
-        parsed = urlparse(uri)
-        host = (parsed.hostname or "").lower()
-        if host.endswith("spotify.com"):
-            parts = [
-                p
-                for p in parsed.path.split("/")
-                if p and not p.startswith("intl-") and p not in ("embed", "user")
-            ]
-            for i, part in enumerate(parts[:-1]):
-                if part in _SPOTIFY_TYPES:
-                    return f"spotify://{part}/{parts[i + 1]}"
-        return uri.split("?", 1)[0].split("#", 1)[0]
-    if low.startswith("spotify:") and not low.startswith("spotify://"):
-        parts = uri.split(":")
-        for i, part in enumerate(parts[:-1]):
-            if part in _SPOTIFY_TYPES:
-                return f"spotify://{part}/{parts[i + 1].split('?')[0]}"
-    return uri
-
-
-URI = vol.All(str, normalize_uri)
 
 
 def _val(value: Any) -> Any:
