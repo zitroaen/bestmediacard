@@ -389,8 +389,19 @@ class Manager:
             return hit
         mass = self.get_mass()
         candidates = [uri]
-        if uri.startswith("spotify://"):  # alternative spellings MA understands
-            stype, _, sid = uri[len("spotify://"):].partition("/")
+        scheme, sep, rest = uri.partition("://")
+        if sep and scheme != "library" and "--" not in scheme:
+            # MA URIs carry the provider *instance* (e.g. spotify--2crbKRza://playlist/ID):
+            # map a plain domain (spotify://) to the running instance first
+            try:
+                prov = mass.get_provider(scheme)
+            except Exception:  # noqa: BLE001
+                prov = None
+            instance = getattr(prov, "instance_id", None)
+            if instance and instance != scheme:
+                candidates.insert(0, f"{instance}://{rest}")
+        if scheme == "spotify" and sep:  # alternative spellings MA understands
+            stype, _, sid = rest.partition("/")
             candidates += [f"https://open.spotify.com/{stype}/{sid}", f"spotify:{stype}:{sid}"]
         error: Exception | None = None
         for candidate in candidates:
@@ -461,9 +472,12 @@ class Manager:
         item_id, provider = item.item_id, item.provider
         try:
             if stype == SOURCE_PLAYLIST:
-                children = await mass.music.get_playlist_tracks(
-                    item_id, provider, force_refresh=force
-                )
+                try:
+                    children = await mass.music.get_playlist_tracks(
+                        item_id, provider, force_refresh=force
+                    )
+                except TypeError:  # older client without force_refresh
+                    children = await mass.music.get_playlist_tracks(item_id, provider)
             elif stype == SOURCE_ARTIST:
                 children = await mass.music.get_artist_albums(item_id, provider)
             elif stype == SOURCE_ALBUM:
@@ -471,9 +485,15 @@ class Manager:
             else:
                 children = []
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Could not read source %s: %s", uri, err)
+            _LOGGER.warning(
+                "Could not read source %s (item %s / %s): %s", uri, item_id, provider, err
+            )
             raise HomeAssistantError(f"Quelle {uri} nicht lesbar: {err}") from err
 
+        if not children:
+            _LOGGER.warning(
+                "Source %s (item %s / %s) returned no entries", uri, item_id, provider
+            )
         result = [
             {
                 "uri": child.uri,

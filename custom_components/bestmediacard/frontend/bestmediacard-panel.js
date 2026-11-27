@@ -369,6 +369,11 @@ class BestMediaCardPanel extends HTMLElement {
       const n = this._node(this._sel);
       this._setPath(n, t.dataset.field, value);
       if (t.dataset.field.startsWith("source.")) this._preview = null;
+      // pasted a playlist/artist/album link into a folder: pick the matching source type
+      if (t.dataset.field === "source.uri" && n.source) {
+        const m = String(value).match(/(?:\/\/|[/:])(playlist|artist|album)[/:]/i);
+        if (m) n.source.type = m[1].toLowerCase();
+      }
     } else {
       return;
     }

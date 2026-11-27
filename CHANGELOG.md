@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.10.2] - 2026-11-27
+
+### Behoben
+- Spotify-Links wurden als `spotify://…` an Music Assistant gegeben. Music Assistant erwartet aber die **Provider-Instanz** (z. B. `spotify--2crbKRza://playlist/…`). Die Integration ermittelt jetzt die laufende Spotify-Instanz und setzt sie ein. Auch MA-URIs mit Instanz funktionieren direkt.
+- Ältere Music-Assistant-Clients ohne `force_refresh` beim Playlist-Abruf werden unterstützt
+- Leere Quellen und Fehler werden mit Item-ID und Provider ins Log geschrieben
+
+### Geändert
+- Eltern-Ansicht: Wird in einen automatischen Ordner ein Playlist-, Künstler- oder Album-Link eingefügt, wird die passende Quelle automatisch gewählt
+
 ## [0.10.1] - 2026-11-27
 
 ### Behoben
