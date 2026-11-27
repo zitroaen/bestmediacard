@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.6.0";
+const CARD_VERSION = "0.7.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -134,7 +134,7 @@ const STYLE = `
   .grid { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
           display:grid; gap: var(--gap); align-content:start; grid-auto-rows: max-content; padding: 4px 4px var(--gap);
           grid-template-columns: repeat(auto-fill, minmax(min(var(--tile), calc((100% - var(--gap)) / 2)), 1fr)); }
-  .tile { position:relative; border:none; padding: 14px 0 0; background:none; text-align:center; font:inherit;
+  .tile { position:relative; border:none; padding: 0; background:none; text-align:center; font:inherit;
           display:flex; flex-direction:column; align-items:stretch; gap:6px; color: var(--primary-text-color);
           min-width:0; max-width:100%; }
   .cover { position:relative; z-index:1; aspect-ratio:1; width:100%; flex:none; border-radius: var(--radius); overflow:hidden;
@@ -142,11 +142,16 @@ const STYLE = `
            box-shadow: 0 3px 10px rgba(0,0,0,.16); transition: transform .15s, box-shadow .15s; }
   .cover img { width:100%; height:100%; object-fit:cover; display:block; }
   .cover svg { width:42%; height:42%; fill: var(--secondary-text-color); opacity:.7; }
-  /* folders look like a stack of cards (drawn inside the tile's top padding) */
-  .tile.folder::before, .tile.folder::after { content:""; position:absolute; height:30px; border-radius: var(--radius);
-           background: var(--primary-color); }
-  .tile.folder::before { top:7px; left:7%; right:7%; opacity:.35; }
-  .tile.folder::after { top:0; left:15%; right:15%; opacity:.18; }
+  /* closed folders: the covers inside lie on a small, slightly twisted pile */
+  .tile.folder .cover { background:none; box-shadow:none; overflow:visible; }
+  .pile { position:absolute; inset:12%; border-radius: var(--radius); overflow:hidden;
+          background: var(--secondary-background-color); border: clamp(2px, .5cqw, 4px) solid var(--card-background-color);
+          box-shadow: 0 3px 10px rgba(0,0,0,.25); display:flex; align-items:center; justify-content:center;
+          transform: translate(var(--x, 0), var(--y, 0)) rotate(var(--r, 0deg)); transition: transform .25s; }
+  .pile img { width:100%; height:100%; object-fit:cover; display:block; }
+  .pile svg { width:42%; height:42%; fill: var(--secondary-text-color); opacity:.7; }
+  .pile.top { inset:9%; }
+  .tile.folder:active .pile:not(.top) { transform: translate(var(--x, 0), var(--y, 0)) rotate(calc(var(--r, 0deg) * 1.6)); }
   .tile:active .cover { transform: scale(.95); }
   .tile.loading .cover::after { content:""; position:absolute; inset:0; margin:auto; width:30%; height:30%;
           border-radius:50%; border: 6px solid rgba(255,255,255,.85); border-top-color: transparent;
@@ -423,9 +428,9 @@ class BestMediaCard extends HTMLElement {
     const showArtist = !!this._opt("show_tile_artist");
     return items
       .map((it) => {
-        const img = it.image
+        const img = it.kind === "folder" ? this._pile(it) : it.image
           ? `<img src="${esc(it.image)}" loading="lazy" draggable="false" alt="">`
-          : icon(it.kind === "folder" ? P.folder : P.music);
+          : icon(P.music);
         const name = showName && it.name ? `<div class="name">${esc(it.name)}</div>` : "";
         const artist = showArtist && it.artist ? `<div class="artist">${esc(it.artist)}</div>` : "";
         return `<button class="tile ${it.kind} ${it.id === this._active ? "active" : ""}"
@@ -433,6 +438,26 @@ class BestMediaCard extends HTMLElement {
                   <div class="cover">${img}</div>${name}${artist}</button>`;
       })
       .join("");
+  }
+
+  /** Folder tile: up to three covers lying on top of each other, each slightly twisted. */
+  _pile(it) {
+    const stack = (it.stack || []).filter((u) => u !== it.image);
+    const top = it.image || stack.shift() || null;
+    const back = stack.slice(0, 2);
+    while (back.length < 2) back.push(null); // empty cards behind so it still reads as a pile
+    let h = 0;
+    for (const ch of String(it.id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const rnd = (n) => ((h >>> (n * 5)) % 100) / 100; // stable per folder
+    const card = (url, cls, r, x, y) =>
+      `<div class="pile ${cls}" style="--r:${r.toFixed(1)}deg;--x:${x.toFixed(1)}%;--y:${y.toFixed(1)}%">${
+        url ? `<img src="${esc(url)}" loading="lazy" draggable="false" alt="">` : icon(cls === "top" ? P.folder : P.music)
+      }</div>`;
+    return (
+      card(back[1], "b2", -13 - rnd(1) * 5, -8 - rnd(2) * 3, 4) +
+      card(back[0], "b1", 10 + rnd(3) * 5, 8 + rnd(4) * 3, -3) +
+      card(top, "top", (rnd(5) - 0.5) * 6, 0, 2)
+    );
   }
 
   _renderGrid() {

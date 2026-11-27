@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.7.0] - 2026-11-27
+
+### Geändert
+- **Geschlossene Ordner als Cover-Stapel:** Ordner-Kacheln zeigen die Cover der ersten Inhalte als kleinen, leicht verdrehten Stapel. Oben liegt das Ordnerbild, falls gesetzt, sonst das erste Cover. Jeder Ordner hat seine eigene, gleichbleibende Verdrehung, beim Antippen fächert der Stapel leicht auf. Das gilt für manuelle und automatische Ordner.
+
 ## [0.6.0] - 2026-11-27
 
 ### Neu

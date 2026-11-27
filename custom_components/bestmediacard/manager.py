@@ -400,6 +400,9 @@ class Manager:
                         name = name or item.name
                         if node["type"] == NODE_MEDIA:
                             artist = _artists(item)
+                stack: list[str] = []
+                if node["type"] == NODE_FOLDER:
+                    stack = await self._folder_preview(node)
                 return {
                     "id": node["id"],
                     "kind": node["type"],
@@ -407,6 +410,9 @@ class Manager:
                     "artist": artist,
                     "uri": node["uri"] if node["type"] == NODE_MEDIA else None,
                     "image": self.image_url(image, refresh_token_id),
+                    "stack": [
+                        u for u in (self.image_url(x, refresh_token_id) for x in stack) if u
+                    ],
                 }
 
             items = list(await asyncio.gather(*(tile(n) for n in nodes)))
@@ -415,6 +421,47 @@ class Manager:
             "folder": {"id": folder_id, "parent": folder["parent"] if folder else None},
             "items": items,
         }
+
+    async def _folder_preview(
+        self, folder: dict[str, Any], limit: int = 3, depth: int = 0
+    ) -> list[str]:
+        """Cover images of the first items in a folder (for the stacked folder tile)."""
+        images: list[str] = []
+        try:
+            if folder["source"]["type"] != SOURCE_MANUAL:
+                excluded = set(folder["excluded"])
+                for child in await self.list_source(folder["source"]):
+                    if child["uri"] not in excluded and child["image"]:
+                        images.append(child["image"])
+                    if len(images) >= limit:
+                        break
+                return images
+            children = sorted(
+                (
+                    n
+                    for n in self.config["nodes"]
+                    if n["parent"] == folder["id"] and not n["hidden"]
+                ),
+                key=lambda n: n["order"],
+            )
+            for child in children:
+                image = child["image"] or None
+                uri = child["uri"] if child["type"] == NODE_MEDIA else child["source"]["uri"]
+                if not image and uri:
+                    try:
+                        image = self._raw_image(await self._item(uri))
+                    except HomeAssistantError:
+                        image = None
+                if not image and child["type"] == NODE_FOLDER and depth < 1:
+                    sub = await self._folder_preview(child, 1, depth + 1)
+                    image = sub[0] if sub else None
+                if image:
+                    images.append(image)
+                if len(images) >= limit:
+                    break
+        except HomeAssistantError:
+            pass
+        return images
 
     def _resolve_ref(self, ref: str) -> tuple[str, bool]:
         if REF_SEP in ref:
