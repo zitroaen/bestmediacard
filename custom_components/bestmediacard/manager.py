@@ -105,6 +105,19 @@ SETTINGS_SCHEMA = vol.Schema(
         ),
         vol.Optional("default_speaker", default=""): str,
         vol.Optional("default_resume", default=False): bool,
+        vol.Optional("idle_timeout", default=120): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=3600)
+        ),
+        vol.Optional("tile_size", default=220): vol.All(
+            vol.Coerce(int), vol.Range(min=100, max=500)
+        ),
+        vol.Optional("show_names", default=False): bool,
+        vol.Optional("volume_dots", default=6): vol.All(
+            vol.Coerce(int), vol.Range(min=3, max=12)
+        ),
+        vol.Optional("tap_guard_ms", default=700): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=3000)
+        ),
     },
     extra=vol.REMOVE_EXTRA,
 )
@@ -438,7 +451,9 @@ class Manager:
             "folder": {"id": folder_id, "parent": folder["parent"] if folder else None},
             "items": items,
             "speakers": self.speakers_for_card(refresh_token_id),
-            "settings": {"default_speaker": self.settings["default_speaker"]},
+            "settings": {
+                k: v for k, v in self.settings.items() if k != "default_resume"
+            },
         }
 
     def _resolve_ref(self, ref: str) -> tuple[str, bool]:

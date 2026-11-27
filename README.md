@@ -34,22 +34,18 @@ Seitenleiste → **Kinder-Player**:
 
   Über *Vorschau laden* blendet ihr einzelne Folgen aus.
 - **Lautsprecher:** Music-Assistant-Player freigeben, Emoji oder Bild vergeben, Maximallautstärke setzen
-- **Einstellungen:** Lautstärke-Schritt, Standard-Lautsprecher, Standard fürs Fortsetzen
+- **Einstellungen:** Bedienung (Lautstärke-Schritt, Tipp-Schutz, Rückkehr zur Startseite, Standard-Lautsprecher), Anzeige (Kachelgröße, Namen, Lautstärke-Balken) und Standard fürs Fortsetzen
 
 Am Ende auf **Speichern** tippen.
 
 ## Karte
 
-```yaml
-type: custom:bestmediacard-card
-# optional:
-idle_timeout: 120        # Sekunden bis zurück zur Startseite (0 = aus)
-tile_size: 220           # Mindestbreite der Kacheln in px
-show_names: false        # Namen unter den Kacheln anzeigen
-height: calc(100vh - 72px)
-volume_dots: 6
-default_speaker: media_player.kinderzimmer   # überschreibt die Einstellung im Panel
-```
+Alles lässt sich über die Oberfläche einrichten, YAML ist nicht nötig:
+
+1. Dashboard bearbeiten → *Karte hinzufügen* → **Best Media Card**
+2. Im Karten-Editor optional einen Lautsprecher für dieses Gerät vorauswählen und die Höhe wählen (mit oder ohne HA-Kopfzeile)
+
+Kachelgröße, Namen unter den Kacheln, Lautstärke-Balken, Schutz gegen Mehrfach-Tippen und die Zeit bis zur Rückkehr auf die Startseite stellst du zentral in der Eltern-Ansicht unter *Einstellungen* ein. Sie gelten für alle Geräte.
 
 Am besten legst du ein eigenes Dashboard mit einer Ansicht vom Typ **Panel** an, die nur diese Karte enthält.
 

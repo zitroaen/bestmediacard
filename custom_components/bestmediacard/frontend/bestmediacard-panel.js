@@ -264,17 +264,34 @@ class BestMediaCardPanel extends HTMLElement {
 
   _renderSettings() {
     const s = this._cfg.settings || {};
+    const v = (k, d) => (s[k] ?? d);
     const spk = this._cfg.speakers
       .map((x) => `<option value="${esc(x.entity_id)}" ${x.entity_id === s.default_speaker ? "selected" : ""}>${esc(x.name || x.entity_id)}</option>`)
       .join("");
-    return `<div class="panel">
-      <label>Lautstärke-Schritt pro Tipp: <b>${Math.round((s.volume_step ?? 0.05) * 100)}%</b></label>
-      <input type="range" min="1" max="20" data-set="volume_step" value="${Math.round((s.volume_step ?? 0.05) * 100)}">
-      <label>Standard-Lautsprecher</label>
-      <select data-set="default_speaker"><option value="">(erster in der Liste)</option>${spk}</select>
-      <label class="cb"><input type="checkbox" data-set="default_resume" ${s.default_resume ? "checked" : ""}>
-        Standard: Inhalte an letzter Stelle fortsetzen (wenn Ordner/Eintrag „wie übergeordnet“ steht)</label>
-    </div>`;
+    const range = (key, label, min, max, step, val, unit) => `
+      <label>${label}: <b>${val}${unit}</b></label>
+      <input type="range" min="${min}" max="${max}" step="${step}" data-set="${key}" value="${val}">`;
+    return `
+      <div class="panel">
+        <h2>Bedienung</h2>
+        ${range("volume_step", "Lautstärke-Schritt pro Tipp", 1, 20, 1, Math.round(v("volume_step", 0.05) * 100), "%")}
+        ${range("tap_guard_ms", "Schutz gegen Mehrfach-Tippen (Wartezeit)", 0, 3000, 100, v("tap_guard_ms", 700), " ms")}
+        ${range("idle_timeout", "Zurück zur Startseite nach (0 = nie)", 0, 600, 10, v("idle_timeout", 120), " s")}
+        <label>Standard-Lautsprecher</label>
+        <select data-set="default_speaker"><option value="">(erster in der Liste)</option>${spk}</select>
+        <p class="hint">Auf jedem Gerät merkt sich die Karte den zuletzt gewählten Lautsprecher.</p>
+      </div>
+      <div class="panel">
+        <h2>Anzeige</h2>
+        ${range("tile_size", "Kachelgröße (Mindestbreite)", 100, 500, 10, v("tile_size", 220), " px")}
+        ${range("volume_dots", "Anzahl Lautstärke-Balken", 3, 12, 1, v("volume_dots", 6), "")}
+        <label class="cb"><input type="checkbox" data-set="show_names" ${s.show_names ? "checked" : ""}> Namen unter den Kacheln anzeigen</label>
+      </div>
+      <div class="panel">
+        <h2>Fortsetzen</h2>
+        <label class="cb"><input type="checkbox" data-set="default_resume" ${s.default_resume ? "checked" : ""}>
+          Standard: an letzter Stelle fortsetzen (gilt, wenn Ordner/Eintrag „wie übergeordnet“ steht)</label>
+      </div>`;
   }
 
   /* ------------------------------------------------------------ events */
@@ -400,7 +417,11 @@ class BestMediaCardPanel extends HTMLElement {
       s[t.dataset.field] = t.dataset.field === "max_volume" ? Number(value) / 100 : value;
     } else if (t.dataset.set) {
       this._cfg.settings = this._cfg.settings || {};
-      this._cfg.settings[t.dataset.set] = t.dataset.set === "volume_step" ? Number(value) / 100 : value;
+      const key = t.dataset.set;
+      let val = value;
+      if (key === "volume_step") val = Number(value) / 100;
+      else if (t.type === "range") val = Number(value);
+      this._cfg.settings[key] = val;
     } else if (t.dataset.field && this._sel) {
       const n = this._node(this._sel);
       this._setPath(n, t.dataset.field, value);

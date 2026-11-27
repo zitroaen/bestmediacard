@@ -18,6 +18,16 @@ const icon = (p) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const LS_KEY = "bestmediacard.speaker";
+const DEFAULTS = {
+  idle_timeout: 120,
+  show_names: false,
+  tile_size: 220,
+  volume_dots: 6,
+  tap_guard_ms: 700,
+  default_speaker: "",
+  layout: "full",
+};
+const LAYOUT_HEIGHT = { full: "calc(100vh - 72px)", kiosk: "100vh", auto: "auto" };
 
 class BestMediaCard extends HTMLElement {
   constructor() {
@@ -30,22 +40,30 @@ class BestMediaCard extends HTMLElement {
     this._lastTap = 0;
     this._active = null;
     this._idle = null;
+    this._server = {};
   }
 
   setConfig(config) {
-    this._config = {
-      idle_timeout: 120, // seconds until the card jumps back to the start page
-      show_names: false,
-      tile_size: 220,
-      height: "calc(100vh - 72px)",
-      volume_dots: 6,
-      ...config,
-    };
+    // Only overrides live in the card config; everything else comes from the panel.
+    this._config = { ...config };
     if (this.shadowRoot.firstChild) this._applyConfig();
   }
 
   static getStubConfig() {
     return {};
+  }
+
+  static getConfigElement() {
+    return document.createElement("bestmediacard-card-editor");
+  }
+
+  /** Card config override → panel setting → default. */
+  _opt(key) {
+    const c = this._config?.[key];
+    if (c !== undefined && c !== null && c !== "") return c;
+    const s = this._server?.[key];
+    if (s !== undefined && s !== null && s !== "") return s;
+    return DEFAULTS[key];
   }
 
   getCardSize() {
@@ -151,8 +169,9 @@ class BestMediaCard extends HTMLElement {
   _applyConfig() {
     const wrap = this.shadowRoot.querySelector(".wrap");
     if (!wrap) return;
-    wrap.style.height = this._config.height;
-    wrap.style.setProperty("--tile", `${this._config.tile_size}px`);
+    const layout = this._opt("layout");
+    wrap.style.height = this._config.height || LAYOUT_HEIGHT[layout] || LAYOUT_HEIGHT.full;
+    wrap.style.setProperty("--tile", `${this._opt("tile_size")}px`);
   }
 
   _$(sel) {
@@ -166,7 +185,9 @@ class BestMediaCard extends HTMLElement {
       const res = await this._hass.callWS({ type: "bestmediacard/browse", folder_id: folderId });
       this._items = res.items;
       this._speakers = res.speakers;
-      this._pickSpeaker(res.settings?.default_speaker);
+      this._server = res.settings || {};
+      this._applyConfig();
+      this._pickSpeaker();
       this._renderSpeakers();
       this._renderGrid();
       this._updatePlayer();
@@ -176,7 +197,7 @@ class BestMediaCard extends HTMLElement {
     }
   }
 
-  _pickSpeaker(def) {
+  _pickSpeaker() {
     const ids = this._speakers.map((s) => s.entity_id);
     if (this._speaker && ids.includes(this._speaker)) return;
     let stored = null;
@@ -185,7 +206,7 @@ class BestMediaCard extends HTMLElement {
     } catch (e) {
       /* ignore */
     }
-    this._speaker = [this._config.default_speaker, stored, def, ids[0]].find((id) => id && ids.includes(id)) || null;
+    this._speaker = [this._config.default_speaker, stored, this._server.default_speaker, ids[0]].find((id) => id && ids.includes(id)) || null;
   }
 
   /* ------------------------------------------------------------- render */
@@ -218,7 +239,7 @@ class BestMediaCard extends HTMLElement {
         const img = it.image
           ? `<img src="${esc(it.image)}" loading="lazy" draggable="false">`
           : icon(it.kind === "folder" ? P.folder : P.music);
-        const name = this._config.show_names && it.name ? `<div class="name">${esc(it.name)}</div>` : "";
+        const name = this._opt("show_names") && it.name ? `<div class="name">${esc(it.name)}</div>` : "";
         return `<button class="tile ${it.kind} ${it.id === this._active ? "active" : ""}"
                   data-act="${it.kind === "folder" ? "open" : "play"}" data-id="${esc(it.id)}">
                   <div class="cover">${img}</div>${name}</button>`;
@@ -248,7 +269,7 @@ class BestMediaCard extends HTMLElement {
       main.innerHTML = icon(playing ? P.pause : P.play);
     }
 
-    const n = this._config.volume_dots;
+    const n = Number(this._opt("volume_dots"));
     const max = spk?.max_volume || 1;
     const vol = Math.min(Number(st.attributes.volume_level || 0), max);
     const on = Math.round((vol / max) * n);
@@ -272,7 +293,7 @@ class BestMediaCard extends HTMLElement {
     const act = el.dataset.act;
     const now = Date.now();
     // Toddler protection: ignore rapid repeated taps on play/transport.
-    const guard = ["play", "play_pause", "next", "previous"].includes(act) ? 700 : 250;
+    const guard = ["play", "play_pause", "next", "previous"].includes(act) ? Number(this._opt("tap_guard_ms")) : 250;
     if (now - this._lastTap < guard) return;
     this._lastTap = now;
 
@@ -340,7 +361,7 @@ class BestMediaCard extends HTMLElement {
 
   _resetIdle() {
     clearTimeout(this._idle);
-    const secs = Number(this._config.idle_timeout);
+    const secs = Number(this._opt("idle_timeout"));
     if (!secs) return;
     this._idle = setTimeout(() => {
       if (this._stack.length) {
@@ -353,6 +374,70 @@ class BestMediaCard extends HTMLElement {
   disconnectedCallback() {
     clearTimeout(this._idle);
   }
+}
+
+const EDITOR_SCHEMA = [
+  { name: "default_speaker", selector: { entity: { domain: "media_player" } } },
+  {
+    name: "layout",
+    selector: {
+      select: {
+        mode: "dropdown",
+        options: [
+          { value: "full", label: "Ganze Höhe (mit HA-Kopfzeile)" },
+          { value: "kiosk", label: "Ganze Höhe (ohne Kopfzeile / Kiosk)" },
+          { value: "auto", label: "Automatisch" },
+        ],
+      },
+    },
+  },
+];
+const EDITOR_LABELS = {
+  default_speaker: "Lautsprecher auf diesem Gerät vorauswählen (optional)",
+  layout: "Höhe der Karte",
+};
+
+class BestMediaCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._form) this._form.hass = hass;
+    else this._render();
+  }
+
+  _render() {
+    if (!this._hass || !this._config) return;
+    if (!this._form) {
+      this.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div class="form"></div>
+          <p style="margin:0;color:var(--secondary-text-color);font-size:14px">
+            Inhalte, Lautsprecher, Lautstärke-Limits und Anzeige (Kachelgröße, Namen, Rückkehr zur Startseite …)
+            stellst du in der Seitenleiste unter <a href="/bestmediacard">Kinder-Player</a> ein.
+          </p>
+        </div>`;
+      this._form = document.createElement("ha-form");
+      this._form.computeLabel = (s) => EDITOR_LABELS[s.name] || s.name;
+      this._form.addEventListener("value-changed", (ev) => {
+        const cfg = { ...this._config, ...ev.detail.value };
+        Object.keys(cfg).forEach((k) => (cfg[k] === "" || cfg[k] === undefined) && delete cfg[k]);
+        this._config = cfg;
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: cfg }, bubbles: true, composed: true }));
+      });
+      this.querySelector(".form").appendChild(this._form);
+    }
+    this._form.hass = this._hass;
+    this._form.schema = EDITOR_SCHEMA;
+    this._form.data = { layout: "full", ...this._config };
+  }
+}
+
+if (!customElements.get("bestmediacard-card-editor")) {
+  customElements.define("bestmediacard-card-editor", BestMediaCardEditor);
 }
 
 if (!customElements.get("bestmediacard-card")) {
