@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0] - 2026-11-27
+
+### Neu
+- **Cover-Großansicht:** Ein Tipp auf das Cover in der Player-Leiste zeigt es bildschirmfüllend (mit Titel und Künstler, falls eingeschaltet). Ein Tipp daneben schließt die Ansicht.
+- **Größen einstellbar:** `button_size` (Knöpfe, 50–200 %) und `cover_size` (Cover in der Player-Leiste, 50–250 %)
+
+### Geändert
+- Player-Leiste neu aufgeteilt: großes Cover links als Hauptinformation, rechts Titel/Künstler und darunter die Knöpfe
+- In Ordnern gibt es jetzt immer einen Zurück-Pfeil, das Haus erscheint zusätzlich ab der zweiten Ebene
+
+### Behoben
+- Titel, Künstler und Cover verschwanden beim Pausieren. Sie bleiben jetzt stehen, bis etwas anderes läuft.
+
 ## [0.3.0] - 2026-11-27
 
 ### Neu

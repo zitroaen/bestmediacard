@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.3.0";
+const CARD_VERSION = "0.4.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -24,6 +24,8 @@ const DEFAULTS = {
   follow_music: false,
   show_player_names: true,
   columns: 0,
+  button_size: 100,
+  cover_size: 100,
   volume_step: 5,
   idle_timeout: 120,
   show_names: false,
@@ -52,8 +54,10 @@ const STYLE = `
   .wrap {
     --gap: clamp(10px, 2.4cqw, 22px);
     --nav: clamp(48px, 9cqw, 88px);
-    --btn: clamp(46px, 10cqw, 92px);
-    --btn-main: clamp(58px, 13cqw, 116px);
+    --bs: 1; --cs: 1;
+    --btn: calc(clamp(42px, 9cqw, 88px) * var(--bs));
+    --btn-main: calc(clamp(54px, 12cqw, 112px) * var(--bs));
+    --cover: calc(clamp(96px, 19cqw, 210px) * var(--cs));
     --radius: clamp(14px, 2.6cqw, 26px);
     --font: clamp(13px, 2cqw, 20px);
     display:flex; flex-direction:column; gap: var(--gap); padding: var(--gap); min-height: 320px;
@@ -110,20 +114,22 @@ const STYLE = `
   .empty { grid-column:1/-1; display:flex; justify-content:center; padding:48px; opacity:.35; }
   .empty svg { width:120px; height:120px; fill: currentColor; }
 
-  /* ---------- player */
-  .player { flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
-            gap: calc(var(--gap) * .8) var(--gap); padding: calc(var(--gap) * .8);
+  /* ---------- player: big cover on the left, title + controls on the right */
+  .player { flex:none; display:flex; align-items:center; gap: var(--gap); padding: calc(var(--gap) * .8);
             border-radius: calc(var(--radius) * 1.2); background: var(--secondary-background-color); }
-  .now { display:flex; align-items:center; gap: calc(var(--gap) * .8); min-width:0; flex: 1 1 0; }
-  .np { width:var(--btn); height:var(--btn); border-radius: calc(var(--radius) * .8); overflow:hidden; flex:none;
-        background: var(--card-background-color); display:flex; align-items:center; justify-content:center; }
+  .np { width:var(--cover); height:var(--cover); border-radius: var(--radius); overflow:hidden; flex:none; padding:0; border:none;
+        background: var(--card-background-color); display:flex; align-items:center; justify-content:center;
+        box-shadow: 0 3px 10px rgba(0,0,0,.18); }
   .np img { width:100%; height:100%; object-fit:cover; }
-  .np svg { width:50%; height:50%; fill: var(--secondary-text-color); }
+  .np svg { width:45%; height:45%; fill: var(--secondary-text-color); }
+  .np:active { transform: scale(.96); }
+  .side { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; justify-content:center; gap: calc(var(--gap) * .6); }
   .meta { min-width:0; display:flex; flex-direction:column; }
-  .meta .t { font-size: var(--font); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .meta .a { font-size: calc(var(--font) * .85); color: var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .meta .t { font-size: calc(var(--font) * 1.1); font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .meta .a { font-size: calc(var(--font) * .9); color: var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .meta:empty { display:none; }
-  .controls, .volume { display:flex; align-items:center; gap: calc(var(--gap) * .7); flex:none; }
+  .ctlrow { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap: calc(var(--gap) * .6) var(--gap); }
+  .controls, .volume { display:flex; align-items:center; gap: calc(var(--gap) * .6); flex:none; }
   .ctl { width:var(--btn); height:var(--btn); border-radius:50%; border:none; flex:none; padding:0;
          display:flex; align-items:center; justify-content:center;
          background: var(--card-background-color); color: var(--primary-text-color); }
@@ -133,15 +139,21 @@ const STYLE = `
   .dots { display:flex; gap: clamp(3px, .8cqw, 8px); align-items:flex-end; height: calc(var(--btn) * .7); }
   .dot { width: clamp(6px, 1.4cqw, 14px); border-radius:99px; background: var(--divider-color, #ccc); }
   .dot.on { background: var(--primary-color); }
+  @container (max-width: 700px) { .ctlrow { justify-content:center; } }
 
-  /* Narrow cards (phones): now-playing on its own row, then transport + volume centered. */
-  @container (max-width: 1000px) {
-    .now { flex: 1 1 100%; }
-    .controls, .volume { flex: 1 1 auto; justify-content:center; }
-  }
-  @container (max-width: 330px) {
-    .controls, .volume { flex: 1 1 100%; }
-  }
+  /* ---------- cover zoom */
+  .zoom { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center;
+          gap:20px; padding:24px; background: rgba(0,0,0,.82); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+          animation: fade .2s; }
+  .zoom.hidden { display:none; }
+  .zoom img, .zoom .ph { width:min(86vw, 74vh); height:min(86vw, 74vh); border-radius: 28px; object-fit:cover;
+          box-shadow: 0 12px 40px rgba(0,0,0,.5); background: var(--card-background-color); }
+  .zoom .ph { display:flex; align-items:center; justify-content:center; }
+  .zoom .ph svg { width:40%; height:40%; fill: var(--secondary-text-color); }
+  .zoom .zt { color:#fff; text-align:center; max-width: min(86vw, 74vh); }
+  .zoom .zt b { display:block; font-size: clamp(18px, 3vmin, 30px); }
+  .zoom .zt span { font-size: clamp(14px, 2.4vmin, 22px); opacity:.8; }
+  @keyframes fade { from { opacity:0; } to { opacity:1; } }
 
   .shake { animation: shake .4s; }
   @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-10px)} 75%{transform:translateX(10px)} }
@@ -218,13 +230,16 @@ class BestMediaCard extends HTMLElement {
       <ha-card>
         <div class="wrap">
           <div class="top">
-            <button class="nav home hidden" data-act="home" aria-label="Start">${icon(P.home)}</button>
             <button class="nav back hidden" data-act="back" aria-label="Zurück">${icon(P.back)}</button>
+            <button class="nav home hidden" data-act="home" aria-label="Start">${icon(P.home)}</button>
             <div class="seg" role="tablist"></div>
           </div>
           <div class="grid"></div>
           <div class="player">
-            <div class="now"><div class="np"></div><div class="meta"></div></div>
+            <button class="np" data-act="zoom" aria-label="Cover groß anzeigen"></button>
+            <div class="side">
+            <div class="meta"></div>
+            <div class="ctlrow">
             <div class="controls">
               <button class="ctl" data-act="previous" aria-label="Zurück">${icon(P.prev)}</button>
               <button class="ctl main" data-act="play_pause" aria-label="Play/Pause">${icon(P.play)}</button>
@@ -235,7 +250,10 @@ class BestMediaCard extends HTMLElement {
               <div class="dots"></div>
               <button class="ctl" data-act="vol_up" aria-label="Lauter">${icon(P.volUp)}</button>
             </div>
+            </div>
+            </div>
           </div>
+          <div class="zoom hidden" data-act="unzoom"></div>
         </div>
       </ha-card>`;
     this._applyConfig();
@@ -249,6 +267,8 @@ class BestMediaCard extends HTMLElement {
     const layout = this._opt("layout");
     wrap.style.height = this._config.height || LAYOUT_HEIGHT[layout] || LAYOUT_HEIGHT.full;
     wrap.style.setProperty("--tile", `${this._opt("tile_size")}px`);
+    wrap.style.setProperty("--bs", Number(this._opt("button_size")) / 100);
+    wrap.style.setProperty("--cs", Number(this._opt("cover_size")) / 100);
     const cols = Number(this._opt("columns"));
     const grid = this.shadowRoot.querySelector(".grid");
     if (grid) grid.style.gridTemplateColumns = cols > 0 ? `repeat(${cols}, minmax(0, 1fr))` : "";
@@ -308,8 +328,8 @@ class BestMediaCard extends HTMLElement {
                   ${face}<span class="label">${esc(name)}</span></button>`;
       })
       .join("");
-    this._$(".home").classList.toggle("hidden", this._stack.length === 0);
-    this._$(".back").classList.toggle("hidden", this._stack.length < 2);
+    this._$(".back").classList.toggle("hidden", this._stack.length === 0);
+    this._$(".home").classList.toggle("hidden", this._stack.length < 2);
     this._$(".top").style.display = players.length > 1 || this._stack.length ? "flex" : "none";
   }
 
@@ -348,18 +368,29 @@ class BestMediaCard extends HTMLElement {
     if (!st) return;
     const a = st.attributes;
 
-    const pic = a.entity_picture;
+    // Some players drop title/cover while paused: keep the last known values.
+    this._last = this._last || {};
+    const gone = ["off", "unavailable"].includes(st.state);
+    if (gone) delete this._last[this._speaker];
+    else if (a.media_title || a.entity_picture)
+      this._last[this._speaker] = {
+        pic: a.entity_picture || this._last[this._speaker]?.pic || "",
+        title: a.media_title || "",
+        artist: a.media_artist || a.media_album_artist || a.media_album_name || "",
+      };
+    const now = this._last[this._speaker] || { pic: "", title: "", artist: "" };
+    this._now = now;
+
     const np = this._$(".np");
-    const src = pic ? this._hass.hassUrl(pic) : "";
+    const src = now.pic ? this._hass.hassUrl(now.pic) : "";
     if (force || np.dataset.src !== src) {
       np.dataset.src = src;
       np.innerHTML = src ? `<img src="${esc(src)}" alt="">` : icon(P.music);
     }
 
     const meta = this._$(".meta");
-    const idle = ["off", "idle", "standby", "unavailable"].includes(st.state);
-    const title = this._opt("show_now_playing") && !idle ? a.media_title || "" : "";
-    const artist = title ? a.media_artist || a.media_album_artist || a.media_album_name || "" : "";
+    const title = this._opt("show_now_playing") ? now.title : "";
+    const artist = title ? now.artist : "";
     const metaKey = `${title}|${artist}`;
     if (force || meta.dataset.key !== metaKey) {
       meta.dataset.key = metaKey;
@@ -367,6 +398,7 @@ class BestMediaCard extends HTMLElement {
         ? `<div class="t">${esc(title)}</div>${artist ? `<div class="a">${esc(artist)}</div>` : ""}`
         : "";
     }
+    if (!this._$(".zoom").classList.contains("hidden")) this._renderZoom();
 
     const playing = st.state === "playing";
     const main = this._$(".ctl.main");
@@ -399,11 +431,22 @@ class BestMediaCard extends HTMLElement {
     const act = el.dataset.act;
     const now = Date.now();
     // Toddler protection: ignore rapid repeated taps on play/transport.
-    const guard = ["play", "play_pause", "next", "previous"].includes(act) ? Number(this._opt("tap_guard_ms")) : 250;
+    const guard = ["play", "play_pause", "next", "previous"].includes(act)
+      ? Number(this._opt("tap_guard_ms"))
+      : ["zoom", "unzoom", "noop"].includes(act) ? 0 : 250;
     if (now - this._lastTap < guard) return;
     this._lastTap = now;
 
     switch (act) {
+      case "zoom":
+        this._renderZoom();
+        this._$(".zoom").classList.remove("hidden");
+        break;
+      case "unzoom":
+        this._$(".zoom").classList.add("hidden");
+        break;
+      case "noop":
+        break;
       case "open":
         this._stack.push(el.dataset.id);
         this._load(el.dataset.id);
@@ -446,6 +489,20 @@ class BestMediaCard extends HTMLElement {
     this.shadowRoot.querySelectorAll(".tile.active").forEach((t) => t.classList.remove("active"));
     el.classList.add("active");
     await this._call(el, { type: "bestmediacard/play", ref: el.dataset.id });
+  }
+
+  _renderZoom() {
+    const now = this._now || {};
+    const src = now.pic ? this._hass.hassUrl(now.pic) : "";
+    const key = `${src}|${now.title}|${now.artist}|${this._opt("show_now_playing")}`;
+    const z = this._$(".zoom");
+    if (z.dataset.key === key) return;
+    z.dataset.key = key;
+    const text =
+      this._opt("show_now_playing") && now.title
+        ? `<div class="zt" data-act="noop"><b>${esc(now.title)}</b>${now.artist ? `<span>${esc(now.artist)}</span>` : ""}</div>`
+        : "";
+    z.innerHTML = `${src ? `<img src="${esc(src)}" alt="" data-act="noop">` : `<div class="ph" data-act="noop">${icon(P.music)}</div>`}${text}`;
   }
 
   async _transfer(source, target) {
@@ -525,6 +582,8 @@ const EDITOR_LABELS = {
   show_tile_artist: "Künstler unter den Kacheln",
   show_now_playing: "Titel und Künstler im Player (was gerade läuft)",
   tile_size: "Kachelgröße (Mindestbreite, bestimmt die Spaltenzahl automatisch)",
+  button_size: "Größe der Knöpfe",
+  cover_size: "Größe des Covers in der Player-Leiste",
   columns: "Feste Anzahl Spalten (0 = automatisch nach Kachelgröße)",
   follow_music: "Musik wandert mit, wenn ein anderer Player gewählt wird",
   volume_dots: "Anzahl Lautstärke-Balken",
@@ -608,6 +667,8 @@ class BestMediaCardEditor extends HTMLElement {
           { name: "show_now_playing", selector: { boolean: {} } },
           { name: "tile_size", selector: PERCENT(100, 500, 10, "px") },
           { name: "columns", selector: PERCENT(0, 10, 1, "") },
+          { name: "button_size", selector: PERCENT(50, 200, 5) },
+          { name: "cover_size", selector: PERCENT(50, 250, 5) },
           { name: "volume_dots", selector: PERCENT(3, 12, 1, "") },
         ],
       },
