@@ -76,6 +76,7 @@ tile_size: 220                # Kachelgröße: Mindestbreite in px (Spalten auto
 columns: 0                    # oder feste Anzahl Spalten (0 = automatisch)
 button_size: 100              # Größe der Knöpfe in Prozent
 switch_size: 100              # Größe des Player-Schalters oben in Prozent
+animations: true              # Cover fliegen beim Öffnen/Schließen von Ordnern
 spacing: 100                  # Abstände und Ränder in Prozent
 cover_size: 100               # Größe des Covers in der Player-Leiste in Prozent
 volume_dots: 6

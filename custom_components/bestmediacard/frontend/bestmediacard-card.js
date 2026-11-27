@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.7.0";
+const CARD_VERSION = "0.8.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -28,6 +28,7 @@ const DEFAULTS = {
   columns: 0,
   button_size: 100,
   switch_size: 100,
+  animations: true,
   spacing: 100,
   show_chapters: true,
   cover_size: 100,
@@ -128,6 +129,14 @@ const STYLE = `
   .sep { flex:none; display:flex; }
   .sep svg { width: calc(var(--nav) * .4); height: calc(var(--nav) * .4); fill: var(--primary-text-color); opacity:.45; }
   .grid.sub { padding: var(--gap); }
+  /* open/close transition: panel fades in/out while the covers fly */
+  .sheet-wrap, .sheet, .shead, .grid.sub { transition: background-color .3s, border-color .3s, box-shadow .3s, opacity .3s; }
+  .sheet-wrap.closing { background: transparent; -webkit-backdrop-filter:none; backdrop-filter:none; }
+  .sheet-wrap.closing .sheet { background: transparent; border-color: transparent; box-shadow:none; animation:none; }
+  .sheet-wrap.closing .shead { opacity:0; }
+  .sheet-wrap.anim .sheet { animation:none; }
+  .flylayer { position:fixed; inset:0; pointer-events:none; z-index:10000; }
+  .flylayer .fly { position:fixed; margin:0; will-change: transform; }
   @keyframes pop { from { transform: scale(.94) translateY(12px); opacity:0; } to { transform:none; opacity:1; } }
 
   /* ---------- tiles */
@@ -335,7 +344,8 @@ class BestMediaCard extends HTMLElement {
           <div class="zoom hidden" data-act="unzoom"></div>
           <div class="zoom chapwrap hidden" data-act="unchap"><div class="chaps" data-act="noop"></div></div>
         </div>
-      </ha-card>`;
+      </ha-card>
+      <div class="flylayer"></div>`;
     this._applyConfig();
     this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
     this.shadowRoot.addEventListener("contextmenu", (ev) => ev.preventDefault());
@@ -473,12 +483,23 @@ class BestMediaCard extends HTMLElement {
     const open = this._stack.length > 0;
     const wasHidden = wrap.classList.contains("hidden");
     wrap.classList.toggle("hidden", !open);
-    if (!open) return;
+    if (!open) {
+      wrap.classList.remove("closing", "anim");
+      return;
+    }
     if (wasHidden) {
       const sheet = this._$(".sheet");
-      sheet.style.animation = "none";
-      void sheet.offsetWidth;
-      sheet.style.animation = "";
+      wrap.classList.toggle("anim", this._animOn());
+      if (this._animOn()) {
+        // start transparent and fade the panel in while the covers fly out of the pile
+        wrap.classList.add("closing");
+        void wrap.offsetWidth;
+        requestAnimationFrame(() => wrap.classList.remove("closing"));
+      } else {
+        sheet.style.animation = "none";
+        void sheet.offsetWidth;
+        sheet.style.animation = "";
+      }
     }
 
     const showName = !!this._opt("show_names");
@@ -503,6 +524,11 @@ class BestMediaCard extends HTMLElement {
     sub.innerHTML = this._subItems ? this._tiles(this._subItems) : "";
     if (sub.dataset.key !== key) sub.scrollTop = 0;
     sub.dataset.key = key;
+    if (this._flyFrom && this._subItems) {
+      const from = this._flyFrom;
+      this._flyFrom = null;
+      this._flyIn(from);
+    }
 
     this._tint(this._stack[this._stack.length - 1].image);
   }
@@ -606,6 +632,7 @@ class BestMediaCard extends HTMLElement {
   _onClick(ev) {
     const el = ev.composedPath().find((n) => n.dataset && n.dataset.act);
     if (!el) return;
+    if (this._anim) return; // covers are flying
     this._resetIdle();
     const act = el.dataset.act;
     const now = Date.now();
@@ -639,24 +666,23 @@ class BestMediaCard extends HTMLElement {
       case "open": {
         const list = this._stack.length ? this._subItems || [] : this._items;
         const it = list.find((x) => x.id === el.dataset.id) || { id: el.dataset.id };
-        this._stack.push({ id: it.id, name: it.name, image: it.image });
+        const origin = el.querySelector(".cover")?.getBoundingClientRect();
+        this._stack.push({ id: it.id, name: it.name, image: it.image, origin });
         this._subItems = null;
+        this._flyFrom = this._animOn() ? origin : null;
         this._renderSheet();
         this._load(it.id);
         break;
       }
       case "back":
-        this._stack.pop();
-        this._goto();
+        this._leave(this._stack.length - 1);
         break;
       case "crumb":
-        this._stack = this._stack.slice(0, Number(el.dataset.i) + 1);
-        this._goto();
+        this._leave(Number(el.dataset.i) + 1);
         break;
       case "close":
       case "home":
-        this._stack = [];
-        this._goto();
+        this._leave(0);
         break;
       case "speaker": {
         const previous = this._speaker;
@@ -740,6 +766,101 @@ class BestMediaCard extends HTMLElement {
     }
   }
 
+  /* ------------------------------------------------------- animations */
+
+  _animOn() {
+    if (!this._opt("animations") || !Element.prototype.animate) return false;
+    try {
+      return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  /** Covers of the open folder that are currently visible (only those fly). */
+  _visibleCovers() {
+    const sub = this._$(".grid.sub");
+    const box = sub.getBoundingClientRect();
+    return [...sub.querySelectorAll(".tile > .cover")]
+      .filter((c) => {
+        const r = c.getBoundingClientRect();
+        return r.bottom > box.top && r.top < box.bottom && r.width > 0;
+      })
+      .slice(0, 18);
+  }
+
+  /** Transform that puts a cover with rect r onto the pile at rect o (slightly twisted). */
+  _onPile(r, o, i) {
+    const dx = o.left + o.width / 2 - (r.left + r.width / 2);
+    const dy = o.top + o.height / 2 - (r.top + r.height / 2);
+    const scale = (o.width * 0.78) / r.width;
+    const rot = ((i * 53) % 25) - 12;
+    return `translate(${dx}px, ${dy}px) rotate(${rot}deg) scale(${scale})`;
+  }
+
+  /** Run cover flights with clones in a fixed layer (nothing gets clipped by the scrolling grid). */
+  async _fly(direction, pile) {
+    const covers = this._visibleCovers();
+    if (!covers.length || !pile) return;
+    const layer = this._$(".flylayer");
+    // the layer may be positioned relative to an ancestor instead of the viewport: correct for that
+    const base = layer.getBoundingClientRect();
+    layer.style.setProperty("--radius", getComputedStyle(covers[0]).borderTopLeftRadius);
+    layer.style.setProperty("--card-pad", "0");
+    this._anim = true;
+    const n = covers.length;
+    const runs = covers.map((cover, i) => {
+      const r = cover.getBoundingClientRect();
+      const clone = cover.cloneNode(true);
+      clone.classList.add("fly");
+      Object.assign(clone.style, {
+        left: `${r.left - base.left}px`,
+        top: `${r.top - base.top}px`,
+        width: `${r.width}px`,
+        height: `${r.height}px`,
+      });
+      clone.style.zIndex = String(direction === "in" ? n - i : i);
+      layer.appendChild(clone);
+      cover.style.visibility = "hidden";
+      const onPile = { transform: this._onPile(r, pile, i) };
+      const placed = { transform: "translate(0, 0) rotate(0deg) scale(1)" };
+      const frames = direction === "in" ? [onPile, placed] : [placed, onPile];
+      const anim = clone.animate(frames, {
+        duration: direction === "in" ? 560 : 420,
+        delay: (direction === "in" ? i : n - 1 - i) * (direction === "in" ? 45 : 30),
+        easing: direction === "in" ? "cubic-bezier(.2,.85,.25,1)" : "cubic-bezier(.5,0,.75,.3)",
+        fill: "both",
+      });
+      return anim.finished.catch(() => {});
+    });
+    await Promise.race([Promise.all(runs), new Promise((r) => setTimeout(r, 2500))]);
+    if (direction === "in") covers.forEach((c) => (c.style.visibility = ""));
+    layer.innerHTML = "";
+    this._anim = false;
+  }
+
+  _flyIn(origin) {
+    this._fly("in", origin);
+  }
+
+  /** Leave the folder pop-up to the given depth (0 = closed), covers fly back onto their pile. */
+  async _leave(depth) {
+    depth = Math.max(0, Math.min(depth, this._stack.length));
+    if (depth === this._stack.length) return;
+    if (this._animOn() && this._subItems && this._subItems.length) {
+      let pile = this._stack[depth]?.origin;
+      if (depth === 0) {
+        const id = this._stack[0].id;
+        const tile = [...this.shadowRoot.querySelectorAll(".grid.main .tile")].find((t) => t.dataset.id === id);
+        pile = tile?.querySelector(".cover")?.getBoundingClientRect() || pile;
+        this._$(".sheet-wrap").classList.add("closing"); // panel fades, the start page shows through
+      }
+      await this._fly("out", pile);
+    }
+    this._stack = this._stack.slice(0, depth);
+    this._goto();
+  }
+
   _goto() {
     this._subItems = null;
     this._renderSheet();
@@ -806,10 +927,7 @@ class BestMediaCard extends HTMLElement {
     const secs = Number(this._opt("idle_timeout"));
     if (!secs) return;
     this._idle = setTimeout(() => {
-      if (this._stack.length) {
-        this._stack = [];
-        this._goto();
-      }
+      if (this._stack.length) this._leave(0);
     }, secs * 1000);
   }
 
@@ -839,6 +957,7 @@ const EDITOR_LABELS = {
   tile_size: "Kachelgröße (Mindestbreite, bestimmt die Spaltenzahl automatisch)",
   button_size: "Größe der Knöpfe",
   switch_size: "Größe des Player-Schalters oben",
+  animations: "Animationen (Cover fliegen beim Öffnen/Schließen von Ordnern)",
   spacing: "Abstände und Ränder",
   show_chapters: "Kapitel-Knopf (Titel des laufenden Albums anzeigen und anspringen)",
   cover_size: "Größe des Covers in der Player-Leiste",
@@ -919,6 +1038,7 @@ class BestMediaCardEditor extends HTMLElement {
               },
             },
           },
+          { name: "animations", selector: { boolean: {} } },
           { name: "show_player_names", selector: { boolean: {} } },
           { name: "show_names", selector: { boolean: {} } },
           { name: "show_tile_artist", selector: { boolean: {} } },

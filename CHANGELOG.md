@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.0] - 2026-11-27
+
+### Neu
+- **Ordner-Animation:** Beim Öffnen fliegen die Cover vom Stapel nacheinander und leicht verdreht an ihre Plätze im Ordner-Fenster, das Fenster blendet dabei ein. Beim Schließen wird das Fenster durchsichtig, und die Cover fliegen zurück auf ihren Stapel auf der Startseite. Bei Unterordnern fliegen sie auf den Stapel des Unterordners. Während der Animation werden Tipps ignoriert.
+- `animations: false` schaltet die Animationen ab. Ist auf dem Gerät „Bewegung reduzieren“ aktiv, sind sie automatisch aus.
+
 ## [0.7.0] - 2026-11-27
 
 ### Geändert
