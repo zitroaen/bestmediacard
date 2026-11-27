@@ -1,5 +1,5 @@
-/* Best Media Card – kids card (picture only, big touch targets). */
-const CARD_VERSION = "0.1.0";
+/* Best Media Card – kids card (picture first, big touch targets, responsive). */
+const CARD_VERSION = "0.2.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -21,13 +21,118 @@ const LS_KEY = "bestmediacard.speaker";
 const DEFAULTS = {
   idle_timeout: 120,
   show_names: false,
+  show_tile_artist: false,
+  show_now_playing: true,
   tile_size: 220,
   volume_dots: 6,
   tap_guard_ms: 700,
   default_speaker: "",
   layout: "full",
 };
-const LAYOUT_HEIGHT = { full: "calc(100vh - 72px)", kiosk: "100vh", auto: "auto" };
+const LAYOUT_HEIGHT = {
+  full: "calc(100dvh - var(--header-height, 56px) - 24px)",
+  kiosk: "100dvh",
+  auto: "auto",
+};
+
+const STYLE = `
+  :host { display:block; }
+  * { box-sizing:border-box; -webkit-user-select:none; user-select:none;
+      -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+  ha-card { display:block; container-type:inline-size; overflow:hidden;
+            background: var(--bmc-background, var(--ha-card-background, var(--card-background-color))); }
+
+  /* All sizes scale with the card width (container query units). */
+  .wrap {
+    --gap: clamp(10px, 2.4cqw, 22px);
+    --nav: clamp(48px, 9cqw, 88px);
+    --btn: clamp(46px, 10cqw, 92px);
+    --btn-main: clamp(58px, 13cqw, 116px);
+    --radius: clamp(14px, 2.6cqw, 26px);
+    --font: clamp(13px, 2cqw, 20px);
+    display:flex; flex-direction:column; gap: var(--gap); padding: var(--gap); min-height: 320px;
+  }
+  button { font:inherit; cursor:pointer; }
+
+  /* ---------- top bar */
+  .top { display:flex; align-items:center; gap: var(--gap); flex:none; }
+  .nav { width:var(--nav); height:var(--nav); border-radius: calc(var(--nav) * .32); border:none; flex:none; padding:0;
+         display:flex; align-items:center; justify-content:center;
+         background: var(--secondary-background-color); color: var(--primary-text-color); }
+  .nav svg { width:60%; height:60%; fill: currentColor; }
+  .nav.hidden { display:none; }
+  .speakers { display:flex; gap: calc(var(--gap) * .7); margin-left:auto; overflow-x:auto; padding:6px; scrollbar-width:none; }
+  .speakers::-webkit-scrollbar { display:none; }
+  .spk { width:var(--nav); height:var(--nav); border-radius:50%; border:none; padding:0; flex:none;
+         background: var(--secondary-background-color); font-size: calc(var(--nav) * .5); line-height:1; overflow:hidden;
+         display:flex; align-items:center; justify-content:center; color: var(--primary-text-color);
+         box-shadow: 0 0 0 0 var(--primary-color); transition: transform .15s, box-shadow .15s; }
+  .spk img { width:100%; height:100%; object-fit:cover; }
+  .spk svg { width:55%; height:55%; fill: currentColor; }
+  .spk.sel { box-shadow: 0 0 0 5px var(--primary-color); transform: scale(1.06); }
+  .spk.off { opacity:.35; }
+
+  /* ---------- tiles */
+  .grid { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
+          display:grid; gap: var(--gap); align-content:start; padding: 4px 4px var(--gap);
+          grid-template-columns: repeat(auto-fill, minmax(min(var(--tile), calc((100% - var(--gap)) / 2)), 1fr)); }
+  .tile { position:relative; border:none; padding: 14px 0 0; background:none; text-align:center;
+          display:flex; flex-direction:column; gap:6px; color: var(--primary-text-color); min-width:0; }
+  .cover { position:relative; z-index:1; aspect-ratio:1; width:100%; border-radius: var(--radius); overflow:hidden;
+           background: var(--secondary-background-color); display:flex; align-items:center; justify-content:center;
+           box-shadow: 0 3px 10px rgba(0,0,0,.16); transition: transform .15s, box-shadow .15s; }
+  .cover img { width:100%; height:100%; object-fit:cover; display:block; }
+  .cover svg { width:42%; height:42%; fill: var(--secondary-text-color); opacity:.7; }
+  /* folders look like a stack of cards (drawn inside the tile's top padding) */
+  .tile.folder::before, .tile.folder::after { content:""; position:absolute; height:30px; border-radius: var(--radius);
+           background: var(--primary-color); }
+  .tile.folder::before { top:7px; left:7%; right:7%; opacity:.35; }
+  .tile.folder::after { top:0; left:15%; right:15%; opacity:.18; }
+  .tile:active .cover { transform: scale(.95); }
+  .tile.active .cover { box-shadow: 0 0 0 5px var(--primary-color), 0 3px 10px rgba(0,0,0,.16); }
+  .name { font-size: var(--font); font-weight:600; line-height:1.2; overflow:hidden; text-overflow:ellipsis;
+          display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .artist { font-size: calc(var(--font) * .8); color: var(--secondary-text-color); white-space:nowrap;
+            overflow:hidden; text-overflow:ellipsis; margin-top:-4px; }
+  .empty { grid-column:1/-1; display:flex; justify-content:center; padding:48px; opacity:.35; }
+  .empty svg { width:120px; height:120px; fill: currentColor; }
+
+  /* ---------- player */
+  .player { flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+            gap: calc(var(--gap) * .8) var(--gap); padding: calc(var(--gap) * .8);
+            border-radius: calc(var(--radius) * 1.2); background: var(--secondary-background-color); }
+  .now { display:flex; align-items:center; gap: calc(var(--gap) * .8); min-width:0; flex: 1 1 0; }
+  .np { width:var(--btn); height:var(--btn); border-radius: calc(var(--radius) * .8); overflow:hidden; flex:none;
+        background: var(--card-background-color); display:flex; align-items:center; justify-content:center; }
+  .np img { width:100%; height:100%; object-fit:cover; }
+  .np svg { width:50%; height:50%; fill: var(--secondary-text-color); }
+  .meta { min-width:0; display:flex; flex-direction:column; }
+  .meta .t { font-size: var(--font); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .meta .a { font-size: calc(var(--font) * .85); color: var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .meta:empty { display:none; }
+  .controls, .volume { display:flex; align-items:center; gap: calc(var(--gap) * .7); flex:none; }
+  .ctl { width:var(--btn); height:var(--btn); border-radius:50%; border:none; flex:none; padding:0;
+         display:flex; align-items:center; justify-content:center;
+         background: var(--card-background-color); color: var(--primary-text-color); }
+  .ctl svg { width:58%; height:58%; fill: currentColor; }
+  .ctl.main { width:var(--btn-main); height:var(--btn-main); background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .ctl:active { transform: scale(.92); }
+  .dots { display:flex; gap: clamp(3px, .8cqw, 8px); align-items:flex-end; height: calc(var(--btn) * .7); }
+  .dot { width: clamp(6px, 1.4cqw, 14px); border-radius:99px; background: var(--divider-color, #ccc); }
+  .dot.on { background: var(--primary-color); }
+
+  /* Narrow cards (phones): now-playing on its own row, then transport + volume centered. */
+  @container (max-width: 1000px) {
+    .now { flex: 1 1 100%; }
+    .controls, .volume { flex: 1 1 auto; justify-content:center; }
+  }
+  @container (max-width: 330px) {
+    .controls, .volume { flex: 1 1 100%; }
+  }
+
+  .shake { animation: shake .4s; }
+  @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-10px)} 75%{transform:translateX(10px)} }
+`;
 
 class BestMediaCard extends HTMLElement {
   constructor() {
@@ -44,7 +149,7 @@ class BestMediaCard extends HTMLElement {
   }
 
   setConfig(config) {
-    // Only overrides live in the card config; everything else comes from the panel.
+    // Only per-device overrides live in the card config; everything else comes from the panel.
     this._config = { ...config };
     if (this.shadowRoot.firstChild) this._applyConfig();
   }
@@ -57,6 +162,14 @@ class BestMediaCard extends HTMLElement {
     return document.createElement("bestmediacard-card-editor");
   }
 
+  getCardSize() {
+    return 12;
+  }
+
+  getGridOptions() {
+    return { columns: "full", rows: "auto" };
+  }
+
   /** Card config override → panel setting → default. */
   _opt(key) {
     const c = this._config?.[key];
@@ -64,10 +177,6 @@ class BestMediaCard extends HTMLElement {
     const s = this._server?.[key];
     if (s !== undefined && s !== null && s !== "") return s;
     return DEFAULTS[key];
-  }
-
-  getCardSize() {
-    return 12;
   }
 
   set hass(hass) {
@@ -84,80 +193,27 @@ class BestMediaCard extends HTMLElement {
 
   _build() {
     this.shadowRoot.innerHTML = `
-      <style>
-        :host { display:block; }
-        * { box-sizing:border-box; -webkit-user-select:none; user-select:none;
-            -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
-        ha-card { overflow:hidden; background: var(--bmc-background, var(--ha-card-background, var(--card-background-color))); }
-        .wrap { display:flex; flex-direction:column; gap:16px; padding:16px; }
-        .top { display:flex; align-items:center; gap:14px; min-height:96px; }
-        .nav { width:88px; height:88px; border-radius:28px; border:none; flex:none;
-               background: var(--secondary-background-color); color: var(--primary-text-color); }
-        .nav svg { width:52px; height:52px; fill: currentColor; }
-        .nav.hidden { visibility:hidden; }
-        .speakers { display:flex; gap:12px; margin-left:auto; overflow-x:auto; }
-        .spk { width:88px; height:88px; border-radius:50%; border:6px solid transparent; padding:0; flex:none;
-               background: var(--secondary-background-color); font-size:44px; line-height:1; overflow:hidden;
-               display:flex; align-items:center; justify-content:center; color: var(--primary-text-color);
-               transition: transform .15s; }
-        .spk img { width:100%; height:100%; object-fit:cover; }
-        .spk svg { width:48px; height:48px; fill: currentColor; }
-        .spk.sel { border-color: var(--primary-color); transform: scale(1.08); }
-        .spk.off { opacity:.35; }
-        .grid { flex:1; overflow-y:auto; display:grid; gap:22px; align-content:start; padding:6px;
-                grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); -webkit-overflow-scrolling:touch; }
-        .tile { position:relative; border:none; padding:0; background:none; cursor:pointer;
-                display:flex; flex-direction:column; gap:8px; color: var(--primary-text-color); }
-        .cover { position:relative; aspect-ratio:1; width:100%; border-radius:26px; overflow:hidden;
-                 background: var(--secondary-background-color); display:flex; align-items:center; justify-content:center;
-                 box-shadow: 0 4px 12px rgba(0,0,0,.18); transition: transform .15s; z-index:1; }
-        .cover img { width:100%; height:100%; object-fit:cover; display:block; }
-        .cover svg { width:45%; height:45%; fill: var(--secondary-text-color); }
-        .tile.folder::before, .tile.folder::after { content:""; position:absolute; left:8%; right:8%; top:-10px; height:40px;
-                 border-radius:22px; background: var(--divider-color, #bbb); opacity:.9; }
-        .tile.folder::after { left:16%; right:16%; top:-20px; opacity:.55; }
-        .tile:active .cover, .tap .cover { transform: scale(.94); }
-        .tile.active .cover { outline: 8px solid var(--primary-color); outline-offset:-8px; }
-        .name { font-size:22px; font-weight:600; text-align:center; }
-        .player { display:flex; align-items:center; gap:18px; padding:14px; border-radius:32px;
-                  background: var(--secondary-background-color); }
-        .np { width:96px; height:96px; border-radius:20px; overflow:hidden; flex:none; background: var(--card-background-color);
-              display:flex; align-items:center; justify-content:center; }
-        .np img { width:100%; height:100%; object-fit:cover; }
-        .np svg { width:50%; height:50%; fill: var(--secondary-text-color); }
-        .ctl { width:96px; height:96px; border-radius:50%; border:none; flex:none;
-               background: var(--card-background-color); color: var(--primary-text-color); }
-        .ctl svg { width:56px; height:56px; fill: currentColor; }
-        .ctl.main { width:120px; height:120px; background: var(--primary-color); color: var(--text-primary-color, #fff); }
-        .ctl.main svg { width:72px; height:72px; }
-        .ctl:active { transform: scale(.92); }
-        .spacer { flex:1; }
-        .dots { display:flex; gap:8px; align-items:flex-end; height:64px; }
-        .dot { width:14px; border-radius:7px; background: var(--divider-color, #ccc); }
-        .dot.on { background: var(--primary-color); }
-        .empty { grid-column:1/-1; display:flex; justify-content:center; padding:60px; opacity:.4; }
-        .empty svg { width:140px; height:140px; fill: currentColor; }
-        .shake { animation: shake .4s; }
-        @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-12px)} 75%{transform:translateX(12px)} }
-      </style>
+      <style>${STYLE}</style>
       <ha-card>
         <div class="wrap">
           <div class="top">
-            <button class="nav home" data-act="home">${icon(P.home)}</button>
-            <button class="nav back" data-act="back">${icon(P.back)}</button>
+            <button class="nav home hidden" data-act="home" aria-label="Start">${icon(P.home)}</button>
+            <button class="nav back hidden" data-act="back" aria-label="Zurück">${icon(P.back)}</button>
             <div class="speakers"></div>
           </div>
           <div class="grid"></div>
           <div class="player">
-            <div class="np"></div>
-            <div class="spacer"></div>
-            <button class="ctl" data-act="previous">${icon(P.prev)}</button>
-            <button class="ctl main" data-act="play_pause">${icon(P.play)}</button>
-            <button class="ctl" data-act="next">${icon(P.next)}</button>
-            <div class="spacer"></div>
-            <button class="ctl" data-act="vol_down">${icon(P.volDown)}</button>
-            <div class="dots"></div>
-            <button class="ctl" data-act="vol_up">${icon(P.volUp)}</button>
+            <div class="now"><div class="np"></div><div class="meta"></div></div>
+            <div class="controls">
+              <button class="ctl" data-act="previous" aria-label="Zurück">${icon(P.prev)}</button>
+              <button class="ctl main" data-act="play_pause" aria-label="Play/Pause">${icon(P.play)}</button>
+              <button class="ctl" data-act="next" aria-label="Weiter">${icon(P.next)}</button>
+            </div>
+            <div class="volume">
+              <button class="ctl" data-act="vol_down" aria-label="Leiser">${icon(P.volDown)}</button>
+              <div class="dots"></div>
+              <button class="ctl" data-act="vol_up" aria-label="Lauter">${icon(P.volUp)}</button>
+            </div>
           </div>
         </div>
       </ha-card>`;
@@ -190,7 +246,7 @@ class BestMediaCard extends HTMLElement {
       this._pickSpeaker();
       this._renderSpeakers();
       this._renderGrid();
-      this._updatePlayer();
+      this._updatePlayer(true);
     } catch (err) {
       console.error("bestmediacard browse", err);
       this._shake(this._$(".grid"));
@@ -206,7 +262,8 @@ class BestMediaCard extends HTMLElement {
     } catch (e) {
       /* ignore */
     }
-    this._speaker = [this._config.default_speaker, stored, this._server.default_speaker, ids[0]].find((id) => id && ids.includes(id)) || null;
+    this._speaker =
+      [this._config.default_speaker, stored, this._server.default_speaker, ids[0]].find((id) => id && ids.includes(id)) || null;
   }
 
   /* ------------------------------------------------------------- render */
@@ -218,13 +275,12 @@ class BestMediaCard extends HTMLElement {
       .map((s) => {
         const st = this._hass.states[s.entity_id];
         const off = !st || st.state === "unavailable";
-        const face = s.image ? `<img src="${esc(s.image)}">` : s.icon ? esc(s.icon) : icon(P.speaker);
+        const face = s.image ? `<img src="${esc(s.image)}" alt="">` : s.icon ? esc(s.icon) : icon(P.speaker);
         return `<button class="spk ${s.entity_id === this._speaker ? "sel" : ""} ${off ? "off" : ""}"
-                  data-act="speaker" data-id="${esc(s.entity_id)}">${face}</button>`;
+                  data-act="speaker" data-id="${esc(s.entity_id)}" aria-label="${esc(s.name)}">${face}</button>`;
       })
       .join("");
-    const inFolder = this._stack.length > 0;
-    this._$(".home").classList.toggle("hidden", !inFolder);
+    this._$(".home").classList.toggle("hidden", this._stack.length === 0);
     this._$(".back").classList.toggle("hidden", this._stack.length < 2);
   }
 
@@ -234,52 +290,69 @@ class BestMediaCard extends HTMLElement {
       grid.innerHTML = `<div class="empty">${icon(P.music)}</div>`;
       return;
     }
+    const showName = !!this._opt("show_names");
+    const showArtist = !!this._opt("show_tile_artist");
     grid.innerHTML = this._items
       .map((it) => {
         const img = it.image
-          ? `<img src="${esc(it.image)}" loading="lazy" draggable="false">`
+          ? `<img src="${esc(it.image)}" loading="lazy" draggable="false" alt="">`
           : icon(it.kind === "folder" ? P.folder : P.music);
-        const name = this._opt("show_names") && it.name ? `<div class="name">${esc(it.name)}</div>` : "";
+        const name = showName && it.name ? `<div class="name">${esc(it.name)}</div>` : "";
+        const artist = showArtist && it.artist ? `<div class="artist">${esc(it.artist)}</div>` : "";
         return `<button class="tile ${it.kind} ${it.id === this._active ? "active" : ""}"
-                  data-act="${it.kind === "folder" ? "open" : "play"}" data-id="${esc(it.id)}">
-                  <div class="cover">${img}</div>${name}</button>`;
+                  data-act="${it.kind === "folder" ? "open" : "play"}" data-id="${esc(it.id)}" aria-label="${esc(it.name)}">
+                  <div class="cover">${img}</div>${name}${artist}</button>`;
       })
       .join("");
     grid.scrollTop = 0;
   }
 
-  _updatePlayer() {
+  _updatePlayer(force = false) {
     if (!this._hass || !this._$(".player")) return;
     const st = this._speaker ? this._hass.states[this._speaker] : null;
     const spk = this._speakers.find((s) => s.entity_id === this._speaker);
     this._$(".player").style.visibility = st ? "visible" : "hidden";
     if (!st) return;
+    const a = st.attributes;
 
-    const pic = st.attributes.entity_picture;
+    const pic = a.entity_picture;
     const np = this._$(".np");
     const src = pic ? this._hass.hassUrl(pic) : "";
-    if (np.dataset.src !== src) {
+    if (force || np.dataset.src !== src) {
       np.dataset.src = src;
-      np.innerHTML = src ? `<img src="${esc(src)}">` : icon(P.music);
+      np.innerHTML = src ? `<img src="${esc(src)}" alt="">` : icon(P.music);
     }
+
+    const meta = this._$(".meta");
+    const idle = ["off", "idle", "standby", "unavailable"].includes(st.state);
+    const title = this._opt("show_now_playing") && !idle ? a.media_title || "" : "";
+    const artist = title ? a.media_artist || a.media_album_artist || a.media_album_name || "" : "";
+    const metaKey = `${title}|${artist}`;
+    if (force || meta.dataset.key !== metaKey) {
+      meta.dataset.key = metaKey;
+      meta.innerHTML = title
+        ? `<div class="t">${esc(title)}</div>${artist ? `<div class="a">${esc(artist)}</div>` : ""}`
+        : "";
+    }
+
     const playing = st.state === "playing";
     const main = this._$(".ctl.main");
-    if (main.dataset.playing !== String(playing)) {
+    if (force || main.dataset.playing !== String(playing)) {
       main.dataset.playing = String(playing);
       main.innerHTML = icon(playing ? P.pause : P.play);
     }
 
     const n = Number(this._opt("volume_dots"));
     const max = spk?.max_volume || 1;
-    const vol = Math.min(Number(st.attributes.volume_level || 0), max);
+    const vol = Math.min(Number(a.volume_level || 0), max);
     const on = Math.round((vol / max) * n);
     const dots = this._$(".dots");
     const key = `${n}:${on}`;
-    if (dots.dataset.key !== key) {
+    if (force || dots.dataset.key !== key) {
       dots.dataset.key = key;
       dots.innerHTML = Array.from({ length: n }, (_, i) => {
-        const h = 18 + Math.round((46 * (i + 1)) / n);
-        return `<div class="dot ${i < on ? "on" : ""}" style="height:${h}px"></div>`;
+        const h = 30 + Math.round((70 * (i + 1)) / n);
+        return `<div class="dot ${i < on ? "on" : ""}" style="height:${h}%"></div>`;
       }).join("");
     }
   }
@@ -318,7 +391,7 @@ class BestMediaCard extends HTMLElement {
           /* ignore */
         }
         this._renderSpeakers();
-        this._updatePlayer();
+        this._updatePlayer(true);
         break;
       case "play":
         this._play(el);

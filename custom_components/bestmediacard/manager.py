@@ -112,6 +112,8 @@ SETTINGS_SCHEMA = vol.Schema(
             vol.Coerce(int), vol.Range(min=100, max=500)
         ),
         vol.Optional("show_names", default=False): bool,
+        vol.Optional("show_tile_artist", default=False): bool,
+        vol.Optional("show_now_playing", default=True): bool,
         vol.Optional("volume_dots", default=6): vol.All(
             vol.Coerce(int), vol.Range(min=3, max=12)
         ),
@@ -135,6 +137,16 @@ CONFIG_SCHEMA = vol.Schema(
 def _val(value: Any) -> Any:
     """Return the value of an enum (or the object itself)."""
     return getattr(value, "value", value)
+
+
+def _artists(item: Any) -> str:
+    """Comma separated artist names of a media item (or '')."""
+    names = [
+        getattr(a, "name", None) for a in (getattr(item, "artists", None) or [])
+    ]
+    if not names and getattr(item, "artist", None) is not None:
+        names = [getattr(item.artist, "name", None)]
+    return ", ".join(n for n in names if n)
 
 
 def _natural_key(text: str | None) -> list[Any]:
@@ -312,12 +324,6 @@ class Manager:
         except Exception:  # noqa: BLE001
             return None
 
-    async def _image_for_uri(self, uri: str) -> str | None:
-        try:
-            return self._raw_image(await self._item(uri))
-        except HomeAssistantError:
-            return None
-
     def _effective_resume(self, node_id: str | None) -> bool:
         seen: set[str] = set()
         while node_id and node_id not in seen:
@@ -366,6 +372,7 @@ class Manager:
             {
                 "uri": child.uri,
                 "name": child.name,
+                "artist": _artists(child),
                 "year": getattr(child, "year", None),
                 "image": self._raw_image(child),
             }
@@ -417,6 +424,7 @@ class Manager:
                         "id": f"{folder_id}{REF_SEP}{child['uri']}",
                         "kind": NODE_MEDIA,
                         "name": child["name"],
+                        "artist": child["artist"],
                         "uri": child["uri"],
                         "image": self.image_url(child["image"], refresh_token_id),
                     }
@@ -433,14 +441,23 @@ class Manager:
 
             async def tile(node: dict[str, Any]) -> dict[str, Any]:
                 image = node["image"] or None
-                if not image:
-                    uri = node["uri"] if node["type"] == NODE_MEDIA else node["source"]["uri"]
-                    if uri:
-                        image = await self._image_for_uri(uri)
+                name, artist = node["name"], ""
+                uri = node["uri"] if node["type"] == NODE_MEDIA else node["source"]["uri"]
+                if uri:
+                    try:
+                        item = await self._item(uri)
+                    except HomeAssistantError:
+                        item = None
+                    if item is not None:
+                        image = image or self._raw_image(item)
+                        name = name or item.name
+                        if node["type"] == NODE_MEDIA:
+                            artist = _artists(item)
                 return {
                     "id": node["id"],
                     "kind": node["type"],
-                    "name": node["name"],
+                    "name": name,
+                    "artist": artist,
                     "uri": node["uri"] if node["type"] == NODE_MEDIA else None,
                     "image": self.image_url(image, refresh_token_id),
                 }
@@ -715,13 +732,12 @@ class Manager:
         out = []
         for attr in ("playlists", "artists", "albums", "tracks", "audiobooks", "podcasts"):
             for item in getattr(res, attr, None) or []:
-                artists = getattr(item, "artists", None) or []
                 out.append(
                     {
                         "name": item.name,
                         "uri": item.uri,
                         "media_type": str(_val(item.media_type)),
-                        "subtitle": ", ".join(a.name for a in artists if getattr(a, "name", None)),
+                        "subtitle": _artists(item),
                         "provider": getattr(item, "provider", ""),
                         "image": self.image_url(self._raw_image(item), refresh_token_id),
                     }

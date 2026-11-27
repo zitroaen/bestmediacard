@@ -285,7 +285,9 @@ class BestMediaCardPanel extends HTMLElement {
         <h2>Anzeige</h2>
         ${range("tile_size", "Kachelgröße (Mindestbreite)", 100, 500, 10, v("tile_size", 220), " px")}
         ${range("volume_dots", "Anzahl Lautstärke-Balken", 3, 12, 1, v("volume_dots", 6), "")}
-        <label class="cb"><input type="checkbox" data-set="show_names" ${s.show_names ? "checked" : ""}> Namen unter den Kacheln anzeigen</label>
+        <label class="cb"><input type="checkbox" data-set="show_names" ${s.show_names ? "checked" : ""}> Titel unter den Kacheln anzeigen</label>
+        <label class="cb"><input type="checkbox" data-set="show_tile_artist" ${s.show_tile_artist ? "checked" : ""}> Künstler unter den Kacheln anzeigen</label>
+        <label class="cb"><input type="checkbox" data-set="show_now_playing" ${s.show_now_playing ?? true ? "checked" : ""}> Titel und Künstler im Player anzeigen (was gerade läuft)</label>
       </div>
       <div class="panel">
         <h2>Fortsetzen</h2>

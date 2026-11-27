@@ -1,4 +1,9 @@
+<img src="docs/icon.png" alt="" width="96" align="right">
+
 # Best Media Card
+
+[![Release](https://img.shields.io/github/v/release/zitroaen/bestmediacard)](https://github.com/zitroaen/bestmediacard/releases)
+[![Validate](https://github.com/zitroaen/bestmediacard/actions/workflows/validate.yml/badge.svg)](https://github.com/zitroaen/bestmediacard/actions/workflows/validate.yml)
 
 Ein kinderfreundlicher Player für Home Assistant: Hörbücher, Hörspiele und Lieder als große Bildkacheln, abgespielt über **Music Assistant** auf Sonos (oder jedem anderen Music-Assistant-Player). Er ist für ein Tablet an der Wand oder im Kinderzimmer gedacht, z. B. ein altes iPad.
 
@@ -7,6 +12,8 @@ Ein kinderfreundlicher Player für Home Assistant: Hörbücher, Hörspiele und L
 - **Fortsetzen:** pro Ordner/Eintrag einstellbar (vererbt sich), z. B. Hörspiele an der letzten Stelle fortsetzen, Lieder immer von vorne
 - **Lautsprecher-Freigabe:** nur ausgewählte Player sind für das Kind sichtbar
 - **Lautstärke-Limit pro Lautsprecher:** gilt nur für Bedienung über die Karte. Ist ein Lautsprecher lauter eingestellt, wird er bei der nächsten Aktion auf der Karte (Start, Pause, Weiter, Lauter/Leiser) auf das Limit gesetzt. Was ihr in der Sonos-App oder am Gerät macht, bleibt unberührt.
+- **Titel und Künstler** unter den Kacheln und im Player, jeweils einzeln einschaltbar
+- **Responsiv:** sieht auf Handy, iPad und Desktop ordentlich aus
 - **Eltern-Ansicht** in der Seitenleiste („Kinder-Player“, nur für Admins), mit Suche über Music Assistant
 
 ## Voraussetzungen
@@ -45,7 +52,7 @@ Alles lässt sich über die Oberfläche einrichten, YAML ist nicht nötig:
 1. Dashboard bearbeiten → *Karte hinzufügen* → **Best Media Card**
 2. Im Karten-Editor optional einen Lautsprecher für dieses Gerät vorauswählen und die Höhe wählen (mit oder ohne HA-Kopfzeile)
 
-Kachelgröße, Namen unter den Kacheln, Lautstärke-Balken, Schutz gegen Mehrfach-Tippen und die Zeit bis zur Rückkehr auf die Startseite stellst du zentral in der Eltern-Ansicht unter *Einstellungen* ein. Sie gelten für alle Geräte.
+Kachelgröße, Titel/Künstler unter den Kacheln und im Player, Lautstärke-Balken, Schutz gegen Mehrfach-Tippen und die Zeit bis zur Rückkehr auf die Startseite stellst du zentral in der Eltern-Ansicht unter *Einstellungen* ein. Sie gelten für alle Geräte.
 
 Am besten legst du ein eigenes Dashboard mit einer Ansicht vom Typ **Panel** an, die nur diese Karte enthält.
 
@@ -62,3 +69,9 @@ Am besten legst du ein eigenes Dashboard mit einer Ansicht vom Typ **Panel** an,
 - Cover-Bilder werden über Home Assistant ausgeliefert (signierte URLs). Sie laden deshalb auch über HTTPS bzw. Nabu Casa ohne Mixed-Content-Probleme.
 - Konfiguration und Fortsetzen-Positionen liegen in `.storage/bestmediacard.*`.
 - Wenn das Kind über euer Spotify-Konto hört, landet das in euren Empfehlungen. Ein eigenes Konto im Family-Abo verhindert das.
+
+## Versionen
+
+Neue Versionen erscheinen als [GitHub-Releases](https://github.com/zitroaen/bestmediacard/releases), HACS zeigt sie als Update an. Was sich geändert hat, steht im [CHANGELOG](CHANGELOG.md).
+
+Für Maintainer: Version in `manifest.json` und `const.py` hochziehen, CHANGELOG ergänzen, dann einen Tag `vX.Y.Z` pushen. Der Release-Workflow erstellt das Release automatisch.
