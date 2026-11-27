@@ -164,6 +164,24 @@ async def ws_jump(hass, connection, msg) -> None:
     )
 
 
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
+@callback
+def ws_subscribe(hass, connection, msg) -> None:
+    """Push a message whenever the configuration or the content of sources changes."""
+    try:
+        manager = _manager(hass)
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "bestmediacard_error", str(err))
+        return
+
+    @callback
+    def forward(event: dict[str, Any]) -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], event))
+
+    connection.subscriptions[msg["id"]] = manager.async_subscribe(forward)
+    connection.send_result(msg["id"])
+
+
 # --------------------------------------------------------------------------- #
 # Parent panel (admin only)
 # --------------------------------------------------------------------------- #
@@ -216,6 +234,18 @@ async def ws_preview(hass, connection, msg) -> None:
     )
 
 
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/refresh"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_refresh(hass, connection, msg) -> None:
+    async def run(m: Manager) -> dict[str, Any]:
+        changed = await m.async_refresh_sources()
+        m._notify("refresh")  # noqa: SLF001 - reload cards even if nothing changed
+        return {"changed": changed}
+
+    await _run(hass, connection, msg, run)
+
+
 @callback
 def async_register(hass: HomeAssistant) -> None:
     """Register all websocket commands."""
@@ -227,6 +257,8 @@ def async_register(hass: HomeAssistant) -> None:
         ws_transfer,
         ws_chapters,
         ws_jump,
+        ws_subscribe,
+        ws_refresh,
         ws_config_get,
         ws_config_save,
         ws_search,

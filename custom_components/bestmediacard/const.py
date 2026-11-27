@@ -1,7 +1,7 @@
 """Constants for Best Media Card."""
 
 DOMAIN = "bestmediacard"
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 
 MA_DOMAIN = "music_assistant"
 

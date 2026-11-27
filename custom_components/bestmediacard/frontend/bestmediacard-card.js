@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.9.0";
+const CARD_VERSION = "0.10.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -311,6 +311,7 @@ class BestMediaCard extends HTMLElement {
     if (first) {
       this._build();
       this._load(null);
+      this._subscribe();
     }
     this._updatePlayer();
   }
@@ -960,7 +961,28 @@ class BestMediaCard extends HTMLElement {
     }, secs * 1000);
   }
 
+  /** Reload automatically when the parents save or a source (playlist, artist …) changed. */
+  async _subscribe() {
+    if (this._unsubEvents || !this._hass?.connection) return;
+    try {
+      this._unsubEvents = await this._hass.connection.subscribeMessage(() => this._reloadAll(), {
+        type: "bestmediacard/subscribe",
+      });
+    } catch (err) {
+      console.warn("bestmediacard: no live updates", err);
+    }
+  }
+
+  _reloadAll() {
+    clearTimeout(this._reloadTimer);
+    this._reloadTimer = setTimeout(() => {
+      this._load(null);
+      if (this._stack.length) this._load(this._stack[this._stack.length - 1].id);
+    }, 300);
+  }
+
   connectedCallback() {
+    if (this._hass && !this._unsubEvents) this._subscribe();
     clearInterval(this._tick);
     this._tick = setInterval(() => this._renderChapbar(), 1000);
   }
@@ -968,6 +990,12 @@ class BestMediaCard extends HTMLElement {
   disconnectedCallback() {
     clearTimeout(this._idle);
     clearInterval(this._tick);
+    if (this._unsubEvents) {
+      Promise.resolve(this._unsubEvents)
+        .then((unsub) => unsub())
+        .catch(() => {});
+      this._unsubEvents = null;
+    }
   }
 
   /* ------------------------------------------------------- chapter bar */

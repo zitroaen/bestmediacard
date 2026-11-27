@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.10.0] - 2026-11-27
+
+### Neu
+- **Karten aktualisieren sich live:** Nach dem Speichern in der Eltern-Ansicht laden alle offenen Karten ihre Inhalte sofort neu, ohne Seite neu zu laden.
+- **Regelmäßiger Abgleich mit Spotify & Co.:** Playlists, Künstler und Alben in automatischen Ordnern werden alle 30 Minuten neu abgerufen (Playlists ohne Cache). Hat sich etwas geändert, aktualisieren sich die Karten. Das Intervall stellst du in der Eltern-Ansicht unter *Einstellungen* ein (0 = aus), dort gibt es auch „Jetzt neu abrufen“.
+
+### Behoben
+- **Spotify-Links mit Zusätzen** (`?si=…&utm_source=…`, `/intl-de/`, `spotify:user:…:playlist:…`) wurden nicht aufgelöst, der Ordner blieb leer. Links werden jetzt beim Speichern in saubere URIs umgewandelt (`spotify://playlist/ID`), beim Auflösen werden notfalls alternative Schreibweisen probiert. Bereits gespeicherte Links werden automatisch bereinigt.
+- Abspielen nutzt jetzt das aufgelöste Medium statt des rohen Links
+
 ## [0.9.0] - 2026-11-27
 
 ### Neu

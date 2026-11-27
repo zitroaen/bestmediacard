@@ -8,9 +8,11 @@ import hashlib
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlparse
 
 import voluptuous as vol
 
@@ -62,7 +64,7 @@ _LOGGER = logging.getLogger(__name__)
 SOURCE_SCHEMA = vol.Schema(
     {
         vol.Optional("type", default=SOURCE_MANUAL): vol.In(SOURCES),
-        vol.Optional("uri", default=""): str,
+        vol.Optional("uri", default=""): URI,
         vol.Optional("sort", default="natural"): vol.In(SORTS),
     },
     extra=vol.REMOVE_EXTRA,
@@ -78,7 +80,7 @@ NODE_SCHEMA = vol.Schema(
         vol.Optional("order", default=0): vol.Coerce(int),
         vol.Optional("hidden", default=False): bool,
         vol.Optional("resume", default="inherit"): vol.In(RESUME_MODES),
-        vol.Optional("uri", default=""): str,
+        vol.Optional("uri", default=""): URI,
         vol.Optional("source", default=dict): SOURCE_SCHEMA,
         vol.Optional("excluded", default=list): [str],
     },
@@ -86,7 +88,12 @@ NODE_SCHEMA = vol.Schema(
 )
 
 SETTINGS_SCHEMA = vol.Schema(
-    {vol.Optional("default_resume", default=False): bool},
+    {
+        vol.Optional("default_resume", default=False): bool,
+        vol.Optional("refresh_minutes", default=30): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=1440)
+        ),
+    },
     extra=vol.REMOVE_EXTRA,
 )
 
@@ -97,6 +104,44 @@ CONFIG_SCHEMA = vol.Schema(
     },
     extra=vol.REMOVE_EXTRA,
 )
+
+
+_SPOTIFY_TYPES = {"track", "album", "playlist", "artist", "show", "episode", "audiobook", "chapter"}
+
+
+def normalize_uri(uri: str) -> str:
+    """Turn pasted links into clean Music Assistant URIs.
+
+    https://open.spotify.com/intl-de/playlist/ID?si=…  -> spotify://playlist/ID
+    spotify:playlist:ID / spotify:user:x:playlist:ID   -> spotify://playlist/ID
+    Other http(s) links lose their tracking query string.
+    """
+    uri = (uri or "").strip()
+    if not uri:
+        return uri
+    low = uri.lower()
+    if low.startswith(("http://", "https://")):
+        parsed = urlparse(uri)
+        host = (parsed.hostname or "").lower()
+        if host.endswith("spotify.com"):
+            parts = [
+                p
+                for p in parsed.path.split("/")
+                if p and not p.startswith("intl-") and p not in ("embed", "user")
+            ]
+            for i, part in enumerate(parts[:-1]):
+                if part in _SPOTIFY_TYPES:
+                    return f"spotify://{part}/{parts[i + 1]}"
+        return uri.split("?", 1)[0].split("#", 1)[0]
+    if low.startswith("spotify:") and not low.startswith("spotify://"):
+        parts = uri.split(":")
+        for i, part in enumerate(parts[:-1]):
+            if part in _SPOTIFY_TYPES:
+                return f"spotify://{part}/{parts[i + 1].split('?')[0]}"
+    return uri
+
+
+URI = vol.All(str, normalize_uri)
 
 
 def _val(value: Any) -> Any:
@@ -150,6 +195,9 @@ class Manager:
         self.images: dict[str, str] = {}
         self._unsub_state = None
         self._unsub_interval = None
+        self._unsub_refresh = None
+        self._listeners: set[Callable[[dict[str, Any]], None]] = set()
+        self._refreshing = False
 
     # ------------------------------------------------------------------ #
     # Lifecycle / storage
@@ -171,6 +219,7 @@ class Manager:
         self._unsub_interval = async_track_time_interval(
             self.hass, self._on_interval, timedelta(seconds=15)
         )
+        self._schedule_refresh()
 
     @callback
     def async_stop(self) -> None:
@@ -181,6 +230,9 @@ class Manager:
         if self._unsub_interval:
             self._unsub_interval()
             self._unsub_interval = None
+        if self._unsub_refresh:
+            self._unsub_refresh()
+            self._unsub_refresh = None
         self._resume_store.async_delay_save(lambda: self.resume, 0)
 
     async def async_save_config(self, config: dict[str, Any]) -> dict[str, Any]:
@@ -196,7 +248,73 @@ class Manager:
         self.config = new
         self._cache.clear()
         await self._store.async_save(self.config)
+        self._schedule_refresh()
+        self._notify("config")
         return self.config
+
+    # ------------------------------------------------------------------ #
+    # Change notifications (cards reload) and periodic source refresh
+    # ------------------------------------------------------------------ #
+
+    @callback
+    def async_subscribe(
+        self, listener: Callable[[dict[str, Any]], None]
+    ) -> Callable[[], None]:
+        self._listeners.add(listener)
+        return lambda: self._listeners.discard(listener)
+
+    @callback
+    def _notify(self, reason: str) -> None:
+        for listener in list(self._listeners):
+            try:
+                listener({"reason": reason})
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Listener failed")
+
+    @callback
+    def _schedule_refresh(self) -> None:
+        if self._unsub_refresh:
+            self._unsub_refresh()
+            self._unsub_refresh = None
+        minutes = int(self.settings.get("refresh_minutes") or 0)
+        if minutes > 0:
+            self._unsub_refresh = async_track_time_interval(
+                self.hass, self._on_refresh, timedelta(minutes=minutes)
+            )
+
+    @callback
+    def _on_refresh(self, _now: Any) -> None:
+        self.hass.async_create_background_task(
+            self.async_refresh_sources(), f"{__name__}.refresh"
+        )
+
+    async def async_refresh_sources(self) -> int:
+        """Re-read all dynamic folders from the providers; notify cards on changes."""
+        if self._refreshing:
+            return 0
+        self._refreshing = True
+        changed = 0
+        try:
+            # covers/names of single items may have changed too
+            for key in [k for k in self._cache if k.startswith("item:")]:
+                self._cache.pop(key, None)
+            for node in self.config["nodes"]:
+                if node["type"] != NODE_FOLDER or node["source"]["type"] == SOURCE_MANUAL:
+                    continue
+                key = self._source_key(node["source"])
+                old = self._cache.get(key, (0, None))[1]
+                try:
+                    new = await self.list_source(node["source"], force=True)
+                except HomeAssistantError as err:
+                    _LOGGER.warning("Refresh of %s failed: %s", node["name"] or node["id"], err)
+                    continue
+                if old is None or [c["uri"] for c in old] != [c["uri"] for c in new]:
+                    changed += 1
+        finally:
+            self._refreshing = False
+        if changed:
+            self._notify("content")
+        return changed
 
     def _save_resume(self) -> None:
         self._resume_store.async_delay_save(lambda: self.resume, 10)
@@ -263,16 +381,26 @@ class Manager:
 
     async def _item(self, uri: str) -> Any:
         """Resolve a URI (spotify:..., https://open.spotify.com/..., library://...)."""
+        uri = normalize_uri(uri)
         key = f"item:{uri}"
         if (hit := self._cached(key)) is not None:
             return hit
         mass = self.get_mass()
-        try:
-            item = await mass.music.get_item_by_uri(uri)
-        except Exception as err:  # noqa: BLE001
-            raise HomeAssistantError(f"Konnte {uri} nicht auflösen: {err}") from err
-        self._cache[key] = (time.monotonic(), item)
-        return item
+        candidates = [uri]
+        if uri.startswith("spotify://"):  # alternative spellings MA understands
+            stype, _, sid = uri[len("spotify://"):].partition("/")
+            candidates += [f"https://open.spotify.com/{stype}/{sid}", f"spotify:{stype}:{sid}"]
+        error: Exception | None = None
+        for candidate in candidates:
+            try:
+                item = await mass.music.get_item_by_uri(candidate)
+            except Exception as err:  # noqa: BLE001
+                error = error or err
+                continue
+            self._cache[key] = (time.monotonic(), item)
+            return item
+        _LOGGER.warning("Could not resolve %s: %s", uri, error)
+        raise HomeAssistantError(f"Konnte {uri} nicht auflösen: {error}") from error
 
     def _raw_image(self, item: Any) -> str | None:
         mass = self.get_mass()
@@ -301,23 +429,39 @@ class Manager:
     # Dynamic folders
     # ------------------------------------------------------------------ #
 
-    async def list_source(self, source: dict[str, Any]) -> list[dict[str, Any]]:
+    @staticmethod
+    def _source_key(source: dict[str, Any]) -> str:
+        return (
+            f"src:{source.get('type')}:{normalize_uri(source.get('uri', ''))}:"
+            f"{source.get('sort', 'natural')}"
+        )
+
+    async def list_source(
+        self, source: dict[str, Any], force: bool = False
+    ) -> list[dict[str, Any]]:
         """List the children of a dynamic folder source."""
         stype = source.get("type", SOURCE_MANUAL)
-        uri = source.get("uri", "")
+        uri = normalize_uri(source.get("uri", ""))
         sort = source.get("sort", "natural")
         if stype == SOURCE_MANUAL or not uri:
             return []
-        key = f"src:{stype}:{uri}:{sort}"
-        if (hit := self._cached(key)) is not None:
-            return hit
+        key = self._source_key(source)
+        if not force:
+            hit = self._cache.get(key)
+            # fresh, or stale but still usable (the periodic refresh keeps it current)
+            if hit is not None and (
+                time.monotonic() - hit[0] < CACHE_SECONDS or self.settings.get("refresh_minutes")
+            ):
+                return hit[1]
 
         mass = self.get_mass()
         item = await self._item(uri)
         item_id, provider = item.item_id, item.provider
         try:
             if stype == SOURCE_PLAYLIST:
-                children = await mass.music.get_playlist_tracks(item_id, provider)
+                children = await mass.music.get_playlist_tracks(
+                    item_id, provider, force_refresh=force
+                )
             elif stype == SOURCE_ARTIST:
                 children = await mass.music.get_artist_albums(item_id, provider)
             elif stype == SOURCE_ALBUM:
@@ -325,6 +469,7 @@ class Manager:
             else:
                 children = []
         except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not read source %s: %s", uri, err)
             raise HomeAssistantError(f"Quelle {uri} nicht lesbar: {err}") from err
 
         result = [
@@ -523,20 +668,25 @@ class Manager:
         gen = self._generation.get(entity_id, 0) + 1
         self._generation[entity_id] = gen
 
+        # resolve once so every link spelling works (falls back to the raw uri)
+        try:
+            media: Any = await self._item(uri)
+        except HomeAssistantError:
+            media = uri
         state = self.resume.get(uri) if resume else None
         start_item = None
         if state and state.get("track_uri") and state["track_uri"] != uri:
             start_item = state["track_uri"]
         try:
             await mass.player_queues.play_media(
-                queue_id, uri, option=QUEUE_REPLACE, start_item=start_item
+                queue_id, media, option=QUEUE_REPLACE, start_item=start_item
             )
         except Exception as err:  # noqa: BLE001
             if start_item is None:
                 raise HomeAssistantError(f"Wiedergabe fehlgeschlagen: {err}") from err
             _LOGGER.debug("start_item rejected (%s), retrying without", err)
             try:
-                await mass.player_queues.play_media(queue_id, uri, option=QUEUE_REPLACE)
+                await mass.player_queues.play_media(queue_id, media, option=QUEUE_REPLACE)
             except Exception as err2:  # noqa: BLE001
                 raise HomeAssistantError(f"Wiedergabe fehlgeschlagen: {err2}") from err2
 

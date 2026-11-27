@@ -235,6 +235,13 @@ class BestMediaCardPanel extends HTMLElement {
           Standard: an letzter Stelle fortsetzen (gilt, wenn Ordner/Eintrag „wie übergeordnet“ steht)</label>
       </div>
       <div class="panel">
+        <h2>Aktualisierung</h2>
+        <label>Spotify-Playlists, Künstler und Alben neu abrufen alle … Minuten (0 = nie)</label>
+        <input type="number" min="0" max="1440" step="5" data-set="refresh_minutes" value="${s.refresh_minutes ?? 30}">
+        <p class="hint">Karten aktualisieren sich automatisch, sobald du speicherst oder sich der Inhalt einer Quelle geändert hat.</p>
+        <button data-act="refresh">Jetzt neu abrufen</button>
+      </div>
+      <div class="panel">
         <h2>Player, Lautstärke und Anzeige</h2>
         <p class="hint">Welche Player das Kind auswählen kann, die maximale Lautstärke und alle Anzeige-Optionen
         stellst du direkt in der Karte ein (Dashboard bearbeiten → Karte bearbeiten, grafisch oder als YAML).
@@ -339,6 +346,9 @@ class BestMediaCardPanel extends HTMLElement {
       case "save":
         this._save();
         return;
+      case "refresh":
+        this._refresh();
+        return;
       default:
         return;
     }
@@ -353,7 +363,7 @@ class BestMediaCardPanel extends HTMLElement {
       const key = t.dataset.set;
       let val = value;
       if (key === "volume_step") val = Number(value) / 100;
-      else if (t.type === "range") val = Number(value);
+      else if (t.type === "range" || t.type === "number") val = Number(value);
       this._cfg.settings[key] = val;
     } else if (t.dataset.field && this._sel) {
       const n = this._node(this._sel);
@@ -393,6 +403,19 @@ class BestMediaCardPanel extends HTMLElement {
       this._msg = "";
     } catch (err) {
       this._msg = `Vorschau fehlgeschlagen: ${err.message || err}`;
+    }
+    this._render();
+  }
+
+  async _refresh() {
+    this._msg = "Rufe Quellen neu ab …";
+    this._render();
+    try {
+      const res = await this._hass.callWS({ type: "bestmediacard/refresh" });
+      this._msg = res.changed ? `Aktualisiert: ${res.changed} Ordner geändert ✓` : "Aktualisiert, keine Änderungen ✓";
+      this._preview = null;
+    } catch (err) {
+      this._msg = `Aktualisieren fehlgeschlagen: ${err.message || err}`;
     }
     this._render();
   }
