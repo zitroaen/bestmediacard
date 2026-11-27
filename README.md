@@ -1,0 +1,68 @@
+# Best Media Card
+
+Ein kinderfreundlicher Player für Home Assistant: Hörbücher, Hörspiele und Lieder als große Bildkacheln, abgespielt über **Music Assistant** auf Sonos (oder jedem anderen Music-Assistant-Player). Er ist für ein Tablet an der Wand oder im Kinderzimmer gedacht, z. B. ein altes iPad.
+
+- **Kinder-Karte:** nur Bilder, keine Texte, große Tasten, Schutz gegen Mehrfach-Tippen, nach einer gewissen Zeit ohne Bedienung zurück zur Startseite
+- **Ordner:** manuell gepflegt oder **automatisch** aus einer Quelle (Spotify-Playlist, Künstler/Hörspielserie, Album, lokale Bibliothek)
+- **Fortsetzen:** pro Ordner/Eintrag einstellbar (vererbt sich), z. B. Hörspiele an der letzten Stelle fortsetzen, Lieder immer von vorne
+- **Lautsprecher-Freigabe:** nur ausgewählte Player sind für das Kind sichtbar
+- **Lautstärke-Limit pro Lautsprecher:** gilt nur für Bedienung über die Karte. Ist ein Lautsprecher lauter eingestellt, wird er bei der nächsten Aktion auf der Karte (Start, Pause, Weiter, Lauter/Leiser) auf das Limit gesetzt. Was ihr in der Sonos-App oder am Gerät macht, bleibt unberührt.
+- **Eltern-Ansicht** in der Seitenleiste („Kinder-Player“, nur für Admins), mit Suche über Music Assistant
+
+## Voraussetzungen
+
+- Home Assistant 2025.1 oder neuer
+- [Music Assistant](https://music-assistant.io/) mit der Home-Assistant-Integration `music_assistant`. Die Sonos-Lautsprecher und Spotify bzw. die lokale Bibliothek sind dort eingerichtet.
+
+## Installation
+
+1. HACS → ⋮ → *Benutzerdefinierte Repositories* → `https://github.com/zitroaen/bestmediacard`, Typ **Integration**
+2. „Best Media Card“ installieren und Home Assistant neu starten
+3. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Best Media Card*
+
+Die Karte wird automatisch geladen, du musst keine Dashboard-Ressource anlegen.
+
+## Inhalte pflegen (Eltern-Ansicht)
+
+Seitenleiste → **Kinder-Player**:
+
+- **Inhalte:** Ordner und Einträge anlegen. Die URI kannst du über die Suche übernehmen oder direkt eintragen (`spotify:album:…`, `https://open.spotify.com/…`, `library://album/12`). Das Cover kommt automatisch, eigene Bilder gehen über `/local/...`.
+- **Automatischer Ordner:** Bei „Inhalt“ eine Quelle wählen:
+  - *Künstler/Serie:* jede Folge (meist ein Album) wird eine Kachel, neue Folgen erscheinen von selbst
+  - *Playlist:* jeder Titel wird eine Kachel. So pflegt ihr Lieder direkt in Spotify. Spotify-Playlists können keine ganzen Alben enthalten, für Hörspiele passt deshalb die Quelle *Künstler/Serie* besser.
+  - *Album:* jeder Titel wird eine Kachel
+
+  Über *Vorschau laden* blendet ihr einzelne Folgen aus.
+- **Lautsprecher:** Music-Assistant-Player freigeben, Emoji oder Bild vergeben, Maximallautstärke setzen
+- **Einstellungen:** Lautstärke-Schritt, Standard-Lautsprecher, Standard fürs Fortsetzen
+
+Am Ende auf **Speichern** tippen.
+
+## Karte
+
+```yaml
+type: custom:bestmediacard-card
+# optional:
+idle_timeout: 120        # Sekunden bis zurück zur Startseite (0 = aus)
+tile_size: 220           # Mindestbreite der Kacheln in px
+show_names: false        # Namen unter den Kacheln anzeigen
+height: calc(100vh - 72px)
+volume_dots: 6
+default_speaker: media_player.kinderzimmer   # überschreibt die Einstellung im Panel
+```
+
+Am besten legst du ein eigenes Dashboard mit einer Ansicht vom Typ **Panel** an, die nur diese Karte enthält.
+
+## iPad als Kinder-Gerät einrichten
+
+1. In HA einen eigenen **Nicht-Admin-Benutzer** anlegen (z. B. „Kinder-iPad“). Die Karte funktioniert ohne Admin-Rechte, die Eltern-Ansicht nicht.
+2. Die **Home Assistant Companion App** installieren, mit diesem Benutzer anmelden und das Kinder-Dashboard als Standard setzen.
+3. iPad: *Bildschirmsperre → Automatische Sperre: Nie*, das Gerät dauerhaft am Strom lassen.
+4. *Bedienungshilfen → Geführter Zugriff* aktivieren und in der App dreimal die Seitentaste drücken. Dann kann das Kind die App nicht verlassen.
+5. Optional: Kopfzeile und Seitenleiste mit [kiosk-mode](https://github.com/NemesisRE/kiosk-mode) ausblenden.
+
+## Hinweise
+
+- Cover-Bilder werden über Home Assistant ausgeliefert (signierte URLs). Sie laden deshalb auch über HTTPS bzw. Nabu Casa ohne Mixed-Content-Probleme.
+- Konfiguration und Fortsetzen-Positionen liegen in `.storage/bestmediacard.*`.
+- Wenn das Kind über euer Spotify-Konto hört, landet das in euren Empfehlungen. Ein eigenes Konto im Family-Abo verhindert das.

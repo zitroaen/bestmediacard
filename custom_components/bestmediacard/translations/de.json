@@ -1,0 +1,15 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Best Media Card",
+        "description": "Richtet den Kinder-Player ein. Inhalte, Lautsprecher und Lautstärke-Limits pflegst du danach in der Seitenleiste unter „Kinder-Player“."
+      }
+    },
+    "abort": {
+      "already_configured": "Best Media Card ist bereits eingerichtet.",
+      "single_instance_allowed": "Best Media Card ist bereits eingerichtet.",
+      "no_music_assistant": "Music Assistant ist nicht eingerichtet. Bitte zuerst die Music-Assistant-Integration hinzufügen."
+    }
+  }
+}

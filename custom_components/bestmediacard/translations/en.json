@@ -1,0 +1,15 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Best Media Card",
+        "description": "Sets up the kids player. Manage content, speakers and volume limits afterwards in the sidebar under \"Kinder-Player\"."
+      }
+    },
+    "abort": {
+      "already_configured": "Best Media Card is already configured.",
+      "single_instance_allowed": "Best Media Card is already configured.",
+      "no_music_assistant": "Music Assistant is not set up. Please add the Music Assistant integration first."
+    }
+  }
+}

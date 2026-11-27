@@ -1,0 +1,725 @@
+"""Core logic: configuration, Music Assistant access, playback, resume, volume."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import hashlib
+import logging
+import re
+import time
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components.http.auth import async_sign_path
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
+from homeassistant.helpers.storage import Store
+
+from .const import (
+    CACHE_SECONDS,
+    DEFAULT_SETTINGS,
+    IMAGE_URL,
+    MA_DOMAIN,
+    NODE_FOLDER,
+    NODE_MEDIA,
+    REF_SEP,
+    RESUME_MODES,
+    RESUME_STORAGE_KEY,
+    SORTS,
+    SOURCE_ALBUM,
+    SOURCE_ARTIST,
+    SOURCE_MANUAL,
+    SOURCE_PLAYLIST,
+    SOURCES,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+)
+
+try:  # music_assistant_models ships with the HA Music Assistant integration
+    from music_assistant_models.enums import QueueOption
+
+    QUEUE_REPLACE: Any = QueueOption.REPLACE
+except ImportError:  # pragma: no cover
+    QUEUE_REPLACE = "replace"
+
+_LOGGER = logging.getLogger(__name__)
+
+# --------------------------------------------------------------------------- #
+# Schemas
+# --------------------------------------------------------------------------- #
+
+SPEAKER_SCHEMA = vol.Schema(
+    {
+        vol.Required("entity_id"): str,
+        vol.Optional("name", default=""): str,
+        vol.Optional("icon", default=""): str,
+        vol.Optional("image", default=""): str,
+        vol.Optional("max_volume", default=0.3): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=1)
+        ),
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
+SOURCE_SCHEMA = vol.Schema(
+    {
+        vol.Optional("type", default=SOURCE_MANUAL): vol.In(SOURCES),
+        vol.Optional("uri", default=""): str,
+        vol.Optional("sort", default="natural"): vol.In(SORTS),
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
+NODE_SCHEMA = vol.Schema(
+    {
+        vol.Required("id"): str,
+        vol.Required("type"): vol.In([NODE_FOLDER, NODE_MEDIA]),
+        vol.Optional("parent", default=None): vol.Any(None, str),
+        vol.Optional("name", default=""): str,
+        vol.Optional("image", default=""): str,
+        vol.Optional("order", default=0): vol.Coerce(int),
+        vol.Optional("hidden", default=False): bool,
+        vol.Optional("resume", default="inherit"): vol.In(RESUME_MODES),
+        vol.Optional("uri", default=""): str,
+        vol.Optional("source", default=dict): SOURCE_SCHEMA,
+        vol.Optional("excluded", default=list): [str],
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
+SETTINGS_SCHEMA = vol.Schema(
+    {
+        vol.Optional("volume_step", default=0.05): vol.All(
+            vol.Coerce(float), vol.Range(min=0.01, max=0.5)
+        ),
+        vol.Optional("default_speaker", default=""): str,
+        vol.Optional("default_resume", default=False): bool,
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
+CONFIG_SCHEMA = vol.Schema(
+    {
+        vol.Optional("speakers", default=list): [SPEAKER_SCHEMA],
+        vol.Optional("nodes", default=list): [NODE_SCHEMA],
+        vol.Optional("settings", default=dict): SETTINGS_SCHEMA,
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
+
+def _val(value: Any) -> Any:
+    """Return the value of an enum (or the object itself)."""
+    return getattr(value, "value", value)
+
+
+def _natural_key(text: str | None) -> list[Any]:
+    return [
+        int(part) if part.isdigit() else part
+        for part in re.split(r"(\d+)", (text or "").lower())
+    ]
+
+
+@dataclass
+class Session:
+    """A playback started from the card for an item with resume enabled."""
+
+    key: str
+    queue_id: str
+    uris: list[str]
+    last_index: int | None = None
+    last_pos: float = 0.0
+    last_dur: float = 0.0
+
+
+class Manager:
+    """Holds configuration and implements all card / panel operations."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+        self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._resume_store: Store = Store(hass, STORAGE_VERSION, RESUME_STORAGE_KEY)
+        self.config: dict[str, Any] = CONFIG_SCHEMA({})
+        self.resume: dict[str, dict[str, Any]] = {}
+        self._sessions: dict[str, Session] = {}
+        self._generation: dict[str, int] = {}
+        self._cache: dict[str, tuple[float, Any]] = {}
+        self.images: dict[str, str] = {}
+        self._unsub_state = None
+        self._unsub_interval = None
+
+    # ------------------------------------------------------------------ #
+    # Lifecycle / storage
+    # ------------------------------------------------------------------ #
+
+    async def async_load(self) -> None:
+        """Load stored configuration and resume positions."""
+        stored = await self._store.async_load()
+        if stored:
+            try:
+                self.config = CONFIG_SCHEMA(stored)
+            except vol.Invalid as err:
+                _LOGGER.error("Stored configuration invalid, starting empty: %s", err)
+        self.resume = (await self._resume_store.async_load()) or {}
+
+    @callback
+    def async_start(self) -> None:
+        """Start tracking players."""
+        self._resubscribe()
+        self._unsub_interval = async_track_time_interval(
+            self.hass, self._on_interval, timedelta(seconds=15)
+        )
+
+    @callback
+    def async_stop(self) -> None:
+        """Stop tracking players."""
+        if self._unsub_state:
+            self._unsub_state()
+            self._unsub_state = None
+        if self._unsub_interval:
+            self._unsub_interval()
+            self._unsub_interval = None
+        self._resume_store.async_delay_save(lambda: self.resume, 0)
+
+    async def async_save_config(self, config: dict[str, Any]) -> dict[str, Any]:
+        """Validate and persist a new configuration."""
+        try:
+            new = CONFIG_SCHEMA(config)
+        except vol.Invalid as err:
+            raise HomeAssistantError(f"Ungültige Konfiguration: {err}") from err
+        ids = {n["id"] for n in new["nodes"]}
+        for node in new["nodes"]:
+            if node["parent"] is not None and node["parent"] not in ids:
+                node["parent"] = None
+        self.config = new
+        self._cache.clear()
+        await self._store.async_save(self.config)
+        self._resubscribe()
+        return self.config
+
+    def _save_resume(self) -> None:
+        self._resume_store.async_delay_save(lambda: self.resume, 10)
+
+    # ------------------------------------------------------------------ #
+    # Helpers
+    # ------------------------------------------------------------------ #
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        return {**DEFAULT_SETTINGS, **self.config.get("settings", {})}
+
+    def _node(self, node_id: str) -> dict[str, Any] | None:
+        for node in self.config["nodes"]:
+            if node["id"] == node_id:
+                return node
+        return None
+
+    def _speaker(self, entity_id: str) -> dict[str, Any]:
+        for spk in self.config["speakers"]:
+            if spk["entity_id"] == entity_id:
+                return spk
+        raise HomeAssistantError("Dieser Lautsprecher ist nicht freigegeben")
+
+    def get_mass(self) -> Any:
+        """Return the Music Assistant client of the HA integration."""
+        for entry in self.hass.config_entries.async_entries(MA_DOMAIN):
+            if entry.state is ConfigEntryState.LOADED:
+                data = getattr(entry, "runtime_data", None)
+                mass = getattr(data, "mass", None)
+                if mass is not None:
+                    return mass
+        raise HomeAssistantError("Music Assistant ist nicht verfügbar")
+
+    def player_id(self, entity_id: str) -> str:
+        """Map a Music Assistant media_player entity to its MA player id."""
+        ent = er.async_get(self.hass).async_get(entity_id)
+        if ent is None or ent.platform != MA_DOMAIN:
+            raise HomeAssistantError(
+                f"{entity_id} ist kein Music-Assistant-Player"
+            )
+        if ent.device_id:
+            device = dr.async_get(self.hass).async_get(ent.device_id)
+            if device:
+                for domain, ident in device.identifiers:
+                    if domain == MA_DOMAIN and not str(ident).startswith("dashboard"):
+                        return str(ident)
+        return ent.unique_id
+
+    def image_url(self, url: str | None, refresh_token_id: str | None) -> str | None:
+        """Return a signed, HA-proxied URL for an image (avoids mixed content)."""
+        if not url:
+            return None
+        if url.startswith("/") and not url.startswith("//"):
+            return url  # local HA path such as /local/...
+        key = hashlib.sha1(url.encode()).hexdigest()[:20]
+        self.images[key] = url
+        return async_sign_path(
+            self.hass,
+            f"{IMAGE_URL}/{key}",
+            timedelta(hours=24),
+            refresh_token_id=refresh_token_id,
+        )
+
+    def _cached(self, key: str) -> Any:
+        hit = self._cache.get(key)
+        if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+            return hit[1]
+        return None
+
+    async def _item(self, uri: str) -> Any:
+        """Resolve a URI (spotify:..., https://open.spotify.com/..., library://...)."""
+        key = f"item:{uri}"
+        if (hit := self._cached(key)) is not None:
+            return hit
+        mass = self.get_mass()
+        try:
+            item = await mass.music.get_item_by_uri(uri)
+        except Exception as err:  # noqa: BLE001
+            raise HomeAssistantError(f"Konnte {uri} nicht auflösen: {err}") from err
+        self._cache[key] = (time.monotonic(), item)
+        return item
+
+    def _raw_image(self, item: Any) -> str | None:
+        mass = self.get_mass()
+        try:
+            return mass.get_media_item_image_url(item, size=500)
+        except TypeError:
+            return mass.get_media_item_image_url(item)
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _image_for_uri(self, uri: str) -> str | None:
+        try:
+            return self._raw_image(await self._item(uri))
+        except HomeAssistantError:
+            return None
+
+    def _effective_resume(self, node_id: str | None) -> bool:
+        seen: set[str] = set()
+        while node_id and node_id not in seen:
+            seen.add(node_id)
+            node = self._node(node_id)
+            if node is None:
+                break
+            if node["resume"] == "on":
+                return True
+            if node["resume"] == "off":
+                return False
+            node_id = node["parent"]
+        return bool(self.settings["default_resume"])
+
+    # ------------------------------------------------------------------ #
+    # Dynamic folders
+    # ------------------------------------------------------------------ #
+
+    async def list_source(self, source: dict[str, Any]) -> list[dict[str, Any]]:
+        """List the children of a dynamic folder source."""
+        stype = source.get("type", SOURCE_MANUAL)
+        uri = source.get("uri", "")
+        sort = source.get("sort", "natural")
+        if stype == SOURCE_MANUAL or not uri:
+            return []
+        key = f"src:{stype}:{uri}:{sort}"
+        if (hit := self._cached(key)) is not None:
+            return hit
+
+        mass = self.get_mass()
+        item = await self._item(uri)
+        item_id, provider = item.item_id, item.provider
+        try:
+            if stype == SOURCE_PLAYLIST:
+                children = await mass.music.get_playlist_tracks(item_id, provider)
+            elif stype == SOURCE_ARTIST:
+                children = await mass.music.get_artist_albums(item_id, provider)
+            elif stype == SOURCE_ALBUM:
+                children = await mass.music.get_album_tracks(item_id, provider)
+            else:
+                children = []
+        except Exception as err:  # noqa: BLE001
+            raise HomeAssistantError(f"Quelle {uri} nicht lesbar: {err}") from err
+
+        result = [
+            {
+                "uri": child.uri,
+                "name": child.name,
+                "year": getattr(child, "year", None),
+                "image": self._raw_image(child),
+            }
+            for child in children
+            if getattr(child, "uri", None)
+        ]
+        if sort == "natural":
+            result.sort(key=lambda c: _natural_key(c["name"]))
+        elif sort in ("year", "year_desc"):
+            result.sort(
+                key=lambda c: (c["year"] or 0, _natural_key(c["name"])),
+                reverse=sort == "year_desc",
+            )
+        self._cache[key] = (time.monotonic(), result)
+        return result
+
+    # ------------------------------------------------------------------ #
+    # Card API
+    # ------------------------------------------------------------------ #
+
+    def speakers_for_card(self, refresh_token_id: str | None) -> list[dict[str, Any]]:
+        return [
+            {
+                "entity_id": spk["entity_id"],
+                "name": spk["name"],
+                "icon": spk["icon"],
+                "image": self.image_url(spk["image"], refresh_token_id),
+                "max_volume": spk["max_volume"],
+            }
+            for spk in self.config["speakers"]
+        ]
+
+    async def browse(
+        self, folder_id: str | None, refresh_token_id: str | None
+    ) -> dict[str, Any]:
+        """Return tiles for a folder (None = start page)."""
+        items: list[dict[str, Any]] = []
+        folder = self._node(folder_id) if folder_id else None
+        if folder_id and (folder is None or folder["type"] != NODE_FOLDER):
+            raise HomeAssistantError("Ordner nicht gefunden")
+
+        if folder and folder["source"]["type"] != SOURCE_MANUAL:
+            excluded = set(folder["excluded"])
+            for child in await self.list_source(folder["source"]):
+                if child["uri"] in excluded:
+                    continue
+                items.append(
+                    {
+                        "id": f"{folder_id}{REF_SEP}{child['uri']}",
+                        "kind": NODE_MEDIA,
+                        "name": child["name"],
+                        "uri": child["uri"],
+                        "image": self.image_url(child["image"], refresh_token_id),
+                    }
+                )
+        else:
+            nodes = sorted(
+                (
+                    n
+                    for n in self.config["nodes"]
+                    if n["parent"] == folder_id and not n["hidden"]
+                ),
+                key=lambda n: n["order"],
+            )
+
+            async def tile(node: dict[str, Any]) -> dict[str, Any]:
+                image = node["image"] or None
+                if not image:
+                    uri = node["uri"] if node["type"] == NODE_MEDIA else node["source"]["uri"]
+                    if uri:
+                        image = await self._image_for_uri(uri)
+                return {
+                    "id": node["id"],
+                    "kind": node["type"],
+                    "name": node["name"],
+                    "uri": node["uri"] if node["type"] == NODE_MEDIA else None,
+                    "image": self.image_url(image, refresh_token_id),
+                }
+
+            items = list(await asyncio.gather(*(tile(n) for n in nodes)))
+
+        return {
+            "folder": {"id": folder_id, "parent": folder["parent"] if folder else None},
+            "items": items,
+            "speakers": self.speakers_for_card(refresh_token_id),
+            "settings": {"default_speaker": self.settings["default_speaker"]},
+        }
+
+    def _resolve_ref(self, ref: str) -> tuple[str, bool]:
+        if REF_SEP in ref:
+            folder_id, uri = ref.split(REF_SEP, 1)
+            folder = self._node(folder_id)
+            if folder is None or folder["type"] != NODE_FOLDER:
+                raise HomeAssistantError("Ordner nicht gefunden")
+            if uri in folder["excluded"]:
+                raise HomeAssistantError("Eintrag ist ausgeblendet")
+            return uri, self._effective_resume(folder_id)
+        node = self._node(ref)
+        if node is None or node["type"] != NODE_MEDIA or not node["uri"]:
+            raise HomeAssistantError("Eintrag nicht gefunden")
+        return node["uri"], self._effective_resume(ref)
+
+    async def _set_volume(self, entity_id: str, volume: float) -> None:
+        await self.hass.services.async_call(
+            "media_player",
+            "volume_set",
+            {"entity_id": entity_id, "volume_level": round(volume, 3)},
+            blocking=True,
+        )
+
+    def _volume(self, entity_id: str) -> float:
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            raise HomeAssistantError(f"{entity_id} nicht gefunden")
+        return float(state.attributes.get("volume_level") or 0)
+
+    async def _clamp(self, entity_id: str, speaker: dict[str, Any]) -> None:
+        """Lower the volume to the limit (only called on card interactions)."""
+        try:
+            current = self._volume(entity_id)
+        except HomeAssistantError:
+            return
+        if current > speaker["max_volume"] + 0.005:
+            await self._set_volume(entity_id, speaker["max_volume"])
+
+    async def play(self, entity_id: str, ref: str) -> None:
+        """Play an item from the card."""
+        speaker = self._speaker(entity_id)
+        uri, resume = self._resolve_ref(ref)
+        await self._clamp(entity_id, speaker)
+
+        mass = self.get_mass()
+        queue_id = self.player_id(entity_id)
+        self._sessions.pop(entity_id, None)
+        gen = self._generation.get(entity_id, 0) + 1
+        self._generation[entity_id] = gen
+
+        state = self.resume.get(uri) if resume else None
+        start_item = None
+        if state and state.get("track_uri") and state["track_uri"] != uri:
+            start_item = state["track_uri"]
+        try:
+            await mass.player_queues.play_media(
+                queue_id, uri, option=QUEUE_REPLACE, start_item=start_item
+            )
+        except Exception as err:  # noqa: BLE001
+            if start_item is None:
+                raise HomeAssistantError(f"Wiedergabe fehlgeschlagen: {err}") from err
+            _LOGGER.debug("start_item rejected (%s), retrying without", err)
+            try:
+                await mass.player_queues.play_media(queue_id, uri, option=QUEUE_REPLACE)
+            except Exception as err2:  # noqa: BLE001
+                raise HomeAssistantError(f"Wiedergabe fehlgeschlagen: {err2}") from err2
+
+        if resume:
+            self.hass.async_create_background_task(
+                self._after_start(entity_id, queue_id, uri, state, gen),
+                f"{__name__}.after_start",
+            )
+
+    async def _after_start(
+        self,
+        entity_id: str,
+        queue_id: str,
+        uri: str,
+        state: dict[str, Any] | None,
+        gen: int,
+    ) -> None:
+        """Wait for the queue, restore the position and start tracking."""
+        mass = self.get_mass()
+        queue = None
+        for _ in range(20):
+            await asyncio.sleep(0.5)
+            if self._generation.get(entity_id) != gen:
+                return
+            queue = mass.player_queues.get(queue_id)
+            if queue and queue.current_item and _val(queue.state) == "playing":
+                break
+        if queue is None:
+            return
+        try:
+            q_items = await mass.player_queues.get_queue_items(queue_id, limit=1000)
+        except Exception:  # noqa: BLE001
+            q_items = []
+        uris = [
+            getattr(getattr(it, "media_item", None), "uri", None) or getattr(it, "uri", None)
+            for it in q_items
+        ]
+        uris = [u for u in uris if u] or [uri]
+        if self._generation.get(entity_id) != gen:
+            return
+        self._sessions[entity_id] = Session(key=uri, queue_id=queue_id, uris=uris)
+
+        if not state:
+            return
+        position = int(state.get("position") or 0)
+        target = None
+        if state.get("track_uri") in uris:
+            target = uris.index(state["track_uri"])
+        elif isinstance(state.get("index"), int) and state["index"] < len(uris):
+            target = state["index"]
+        try:
+            current = mass.player_queues.get(queue_id)
+            if target is not None and current and current.current_index != target:
+                await mass.player_queues.play_index(
+                    queue_id, target, seek_position=position
+                )
+            elif position > 3:
+                await mass.player_queues.seek(queue_id, position)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Could not restore position: %s", err)
+
+    async def control(self, entity_id: str, action: str) -> None:
+        """Transport controls from the card."""
+        speaker = self._speaker(entity_id)
+        await self._clamp(entity_id, speaker)
+        service = {
+            "play_pause": "media_play_pause",
+            "next": "media_next_track",
+            "previous": "media_previous_track",
+            "stop": "media_stop",
+        }[action]
+        await self.hass.services.async_call(
+            "media_player", service, {"entity_id": entity_id}, blocking=True
+        )
+
+    async def volume(self, entity_id: str, direction: str) -> float:
+        """Step the volume, never above the configured limit."""
+        speaker = self._speaker(entity_id)
+        limit = speaker["max_volume"]
+        step = self.settings["volume_step"]
+        current = min(self._volume(entity_id), limit)
+        if direction == "up":
+            new = min(current + step, limit)
+        else:
+            new = max(current - step, 0.0)
+        await self._set_volume(entity_id, new)
+        return new
+
+    # ------------------------------------------------------------------ #
+    # Resume tracking
+    # ------------------------------------------------------------------ #
+
+    @callback
+    def _resubscribe(self) -> None:
+        if self._unsub_state:
+            self._unsub_state()
+            self._unsub_state = None
+        entity_ids = [s["entity_id"] for s in self.config["speakers"]]
+        if entity_ids:
+            self._unsub_state = async_track_state_change_event(
+                self.hass, entity_ids, self._on_state
+            )
+
+    @callback
+    def _on_state(self, event: Event) -> None:
+        self._update_session(event.data["entity_id"])
+
+    @callback
+    def _on_interval(self, _now: Any) -> None:
+        for entity_id in list(self._sessions):
+            self._update_session(entity_id)
+
+    @callback
+    def _finish(self, entity_id: str, session: Session) -> None:
+        self.resume.pop(session.key, None)
+        self._sessions.pop(entity_id, None)
+        self._save_resume()
+
+    @callback
+    def _update_session(self, entity_id: str) -> None:
+        session = self._sessions.get(entity_id)
+        if session is None:
+            return
+        try:
+            queue = self.get_mass().player_queues.get(session.queue_id)
+        except HomeAssistantError:
+            return
+        if queue is None:
+            return
+
+        last = len(session.uris) - 1
+        near_end = session.last_dur > 0 and session.last_pos >= session.last_dur - 30
+        state = _val(queue.state)
+        current = queue.current_item
+        cur_uri = getattr(getattr(current, "media_item", None), "uri", None) or getattr(
+            current, "uri", None
+        )
+
+        if not cur_uri or cur_uri not in session.uris:
+            # Something else is playing now (or the queue was cleared).
+            if session.last_index == last and near_end:
+                self._finish(entity_id, session)
+            else:
+                self._sessions.pop(entity_id, None)
+            return
+
+        index = queue.current_index
+        if state == "idle":
+            if index == last and session.last_index == last and near_end:
+                self._finish(entity_id, session)
+            return
+
+        position = float(queue.elapsed_time or 0)
+        updated = getattr(queue, "elapsed_time_last_updated", None)
+        if state == "playing" and updated:
+            position += max(0.0, time.time() - float(updated))
+
+        session.last_index = index
+        session.last_pos = position
+        session.last_dur = float(getattr(current, "duration", 0) or 0)
+        self.resume[session.key] = {
+            "track_uri": cur_uri,
+            "index": index,
+            "position": int(position),
+            "updated": int(time.time()),
+        }
+        self._save_resume()
+
+    # ------------------------------------------------------------------ #
+    # Panel API
+    # ------------------------------------------------------------------ #
+
+    def candidates(self) -> list[dict[str, Any]]:
+        """Music Assistant media players that can be offered to the child."""
+        result = []
+        for ent in er.async_get(self.hass).entities.values():
+            if ent.platform != MA_DOMAIN or ent.domain != "media_player":
+                continue
+            state = self.hass.states.get(ent.entity_id)
+            name = (
+                state.attributes.get("friendly_name") if state else None
+            ) or ent.name or ent.original_name or ent.entity_id
+            result.append({"entity_id": ent.entity_id, "name": name})
+        return sorted(result, key=lambda r: r["name"].lower())
+
+    async def search(
+        self, query: str, refresh_token_id: str | None
+    ) -> list[dict[str, Any]]:
+        mass = self.get_mass()
+        try:
+            res = await mass.music.search(query, limit=10)
+        except Exception as err:  # noqa: BLE001
+            raise HomeAssistantError(f"Suche fehlgeschlagen: {err}") from err
+        out = []
+        for attr in ("playlists", "artists", "albums", "tracks", "audiobooks", "podcasts"):
+            for item in getattr(res, attr, None) or []:
+                artists = getattr(item, "artists", None) or []
+                out.append(
+                    {
+                        "name": item.name,
+                        "uri": item.uri,
+                        "media_type": str(_val(item.media_type)),
+                        "subtitle": ", ".join(a.name for a in artists if getattr(a, "name", None)),
+                        "provider": getattr(item, "provider", ""),
+                        "image": self.image_url(self._raw_image(item), refresh_token_id),
+                    }
+                )
+        return out
+
+    async def preview(
+        self, source: dict[str, Any], refresh_token_id: str | None
+    ) -> list[dict[str, Any]]:
+        children = await self.list_source(SOURCE_SCHEMA(source))
+        return [
+            {**c, "image": self.image_url(c["image"], refresh_token_id)} for c in children
+        ]
+
+    def export_config(self) -> dict[str, Any]:
+        return copy.deepcopy(self.config)

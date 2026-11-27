@@ -1,0 +1,165 @@
+"""Websocket API used by the card and the parent panel."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+
+from .const import DOMAIN
+from .manager import Manager
+
+
+def _manager(hass: HomeAssistant) -> Manager:
+    manager = hass.data.get(DOMAIN, {}).get("manager")
+    if manager is None:
+        raise HomeAssistantError("Best Media Card ist nicht eingerichtet")
+    return manager
+
+
+async def _run(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    func: Callable[[Manager], Awaitable[Any]],
+) -> None:
+    try:
+        result = await func(_manager(hass))
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "bestmediacard_error", str(err))
+        return
+    connection.send_result(msg["id"], result)
+
+
+# --------------------------------------------------------------------------- #
+# Card (any authenticated user, e.g. a non-admin user for the kids' iPad)
+# --------------------------------------------------------------------------- #
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/browse",
+        vol.Optional("folder_id"): vol.Any(None, str),
+    }
+)
+@websocket_api.async_response
+async def ws_browse(hass, connection, msg) -> None:
+    await _run(
+        hass,
+        connection,
+        msg,
+        lambda m: m.browse(msg.get("folder_id"), connection.refresh_token_id),
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/play",
+        vol.Required("entity_id"): str,
+        vol.Required("ref"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_play(hass, connection, msg) -> None:
+    await _run(hass, connection, msg, lambda m: m.play(msg["entity_id"], msg["ref"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/control",
+        vol.Required("entity_id"): str,
+        vol.Required("action"): vol.In(["play_pause", "next", "previous", "stop"]),
+    }
+)
+@websocket_api.async_response
+async def ws_control(hass, connection, msg) -> None:
+    await _run(
+        hass, connection, msg, lambda m: m.control(msg["entity_id"], msg["action"])
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/volume",
+        vol.Required("entity_id"): str,
+        vol.Required("direction"): vol.In(["up", "down"]),
+    }
+)
+@websocket_api.async_response
+async def ws_volume(hass, connection, msg) -> None:
+    await _run(
+        hass, connection, msg, lambda m: m.volume(msg["entity_id"], msg["direction"])
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Parent panel (admin only)
+# --------------------------------------------------------------------------- #
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/config/get"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_config_get(hass, connection, msg) -> None:
+    async def get(m: Manager) -> dict[str, Any]:
+        return {"config": m.export_config(), "candidates": m.candidates()}
+
+    await _run(hass, connection, msg, get)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/config/save", vol.Required("config"): dict}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_config_save(hass, connection, msg) -> None:
+    await _run(hass, connection, msg, lambda m: m.async_save_config(msg["config"]))
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/search", vol.Required("query"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_search(hass, connection, msg) -> None:
+    await _run(
+        hass,
+        connection,
+        msg,
+        lambda m: m.search(msg["query"], connection.refresh_token_id),
+    )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/preview", vol.Required("source"): dict}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_preview(hass, connection, msg) -> None:
+    await _run(
+        hass,
+        connection,
+        msg,
+        lambda m: m.preview(msg["source"], connection.refresh_token_id),
+    )
+
+
+@callback
+def async_register(hass: HomeAssistant) -> None:
+    """Register all websocket commands."""
+    for handler in (
+        ws_browse,
+        ws_play,
+        ws_control,
+        ws_volume,
+        ws_config_get,
+        ws_config_save,
+        ws_search,
+        ws_preview,
+    ):
+        websocket_api.async_register_command(hass, handler)
