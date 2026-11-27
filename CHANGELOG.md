@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0] - 2026-11-27
+
+### Neu
+- **Kapitel-Leiste** in der Player-Leiste: ein Segment pro Kapitel (Breite nach Länge). Gehörte Kapitel sind gefüllt, das aktuelle füllt sich live, ein Tipp springt zum Kapitel. Die Tippfläche ist größer als die sichtbare Leiste. Ab 30 Kapiteln werden die Segmente gleich breit. Bei einzelnen Titeln wird die Leiste zur normalen Fortschrittsanzeige.
+- Abzeichen „3/9“ auf dem Cover zeigt das aktuelle Kapitel
+- `show_chapter_bar: false` schaltet die Leiste ab. Die Kapitel-Liste (`show_chapters`) bleibt als Option für Eltern erhalten.
+
 ## [0.8.0] - 2026-11-27
 
 ### Neu

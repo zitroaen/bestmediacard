@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.8.0";
+const CARD_VERSION = "0.9.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -31,6 +31,7 @@ const DEFAULTS = {
   animations: true,
   spacing: 100,
   show_chapters: true,
+  show_chapter_bar: true,
   cover_size: 100,
   volume_step: 5,
   idle_timeout: 120,
@@ -178,7 +179,7 @@ const STYLE = `
   /* ---------- player: big cover on the left, title + controls on the right */
   .player { flex:none; display:flex; align-items:center; gap: var(--gap); padding: calc(var(--gap) * .8);
             border-radius: calc(var(--radius) * 1.2); background: var(--secondary-background-color); }
-  .np { width:var(--cover); height:var(--cover); border-radius: var(--radius); overflow:hidden; flex:none; padding:0; border:none;
+  .np { position:relative; width:var(--cover); height:var(--cover); border-radius: var(--radius); overflow:hidden; flex:none; padding:0; border:none;
         background: var(--card-background-color); display:flex; align-items:center; justify-content:center;
         box-shadow: 0 3px 10px rgba(0,0,0,.18); }
   .np img { width:100%; height:100%; object-fit:cover; }
@@ -190,6 +191,22 @@ const STYLE = `
   .meta .t { font-size: calc(var(--font) * 1.1); font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .meta .a { font-size: calc(var(--font) * .9); color: var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .meta:empty { display:none; }
+  /* chapter bar: one segment per chapter (width = length), tap jumps there */
+  .chapbar { display:flex; align-items:center; gap: clamp(3px, .6cqw, 6px); width:100%; }
+  .chapbar.many { gap:2px; }
+  .chapbar:empty { display:none; }
+  .cseg { flex: var(--w, 1) 1 0; min-width:3px; height: max(30px, calc(var(--btn) * .42)); padding:0; border:none;
+          background:none; display:flex; align-items:center; }
+  .cseg .bar { position:relative; width:100%; height: clamp(8px, 1.1cqw, 13px); border-radius:99px; overflow:hidden;
+               background: var(--divider-color, #ccc); transition: height .2s; }
+  .cseg .fill { position:absolute; left:0; top:0; bottom:0; width:0; border-radius:inherit; background: var(--primary-color);
+                transition: width 1s linear; }
+  .cseg.cur .bar { height: clamp(12px, 1.6cqw, 18px); box-shadow: 0 0 0 2px var(--card-background-color); }
+  .cseg:active .bar { transform: scaleY(1.3); }
+  .badge { position:absolute; right:6%; bottom:6%; padding: 2px 8px; border-radius:99px; pointer-events:none;
+           background: rgba(0,0,0,.66); color:#fff; font-size: calc(var(--font) * .85); font-weight:700;
+           font-variant-numeric: tabular-nums; }
+  .badge:empty { display:none; }
   .ctlrow { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap: calc(var(--gap) * .6) var(--gap); }
   .controls, .volume { display:flex; align-items:center; gap: calc(var(--gap) * .6); flex:none; }
   .ctl { width:var(--btn); height:var(--btn); border-radius:50%; border:none; flex:none; padding:0;
@@ -326,6 +343,7 @@ class BestMediaCard extends HTMLElement {
             <button class="np" data-act="zoom" aria-label="Cover groß anzeigen"></button>
             <div class="side">
             <div class="meta"></div>
+            <div class="chapbar"></div>
             <div class="ctlrow">
             <div class="controls">
               <button class="ctl" data-act="previous" aria-label="Zurück">${icon(P.prev)}</button>
@@ -590,7 +608,7 @@ class BestMediaCard extends HTMLElement {
     const src = now.pic ? this._hass.hassUrl(now.pic) : "";
     if (force || np.dataset.src !== src) {
       np.dataset.src = src;
-      np.innerHTML = src ? `<img src="${esc(src)}" alt="">` : icon(P.music);
+      np.innerHTML = (src ? `<img src="${esc(src)}" alt="">` : icon(P.music)) + `<span class="badge"></span>`;
     }
 
     const meta = this._$(".meta");
@@ -604,6 +622,15 @@ class BestMediaCard extends HTMLElement {
         : "";
     }
     if (!this._$(".zoom").classList.contains("hidden")) this._renderZoom();
+
+    // chapters: refetch the queue whenever the track changes
+    const chapKey = `${this._speaker}|${a.media_content_id || ""}|${a.media_title || ""}|${a.media_album_name || ""}`;
+    if (this._chapKey !== chapKey) {
+      this._chapKey = chapKey;
+      clearTimeout(this._chapTimer);
+      this._chapTimer = setTimeout(() => this._fetchChapters(), 400);
+    }
+    this._renderChapbar();
 
     const playing = st.state === "playing";
     const main = this._$(".ctl.main");
@@ -661,7 +688,9 @@ class BestMediaCard extends HTMLElement {
         break;
       case "jump":
         this._$(".chapwrap").classList.add("hidden");
-        this._call(el, { type: "bestmediacard/jump", index: Number(el.dataset.i) });
+        this._call(el, { type: "bestmediacard/jump", index: Number(el.dataset.i) }).then(() =>
+          setTimeout(() => this._fetchChapters(), 800)
+        );
         break;
       case "open": {
         const list = this._stack.length ? this._subItems || [] : this._items;
@@ -931,8 +960,80 @@ class BestMediaCard extends HTMLElement {
     }, secs * 1000);
   }
 
+  connectedCallback() {
+    clearInterval(this._tick);
+    this._tick = setInterval(() => this._renderChapbar(), 1000);
+  }
+
   disconnectedCallback() {
     clearTimeout(this._idle);
+    clearInterval(this._tick);
+  }
+
+  /* ------------------------------------------------------- chapter bar */
+
+  async _fetchChapters() {
+    const speaker = this._speaker;
+    if (!speaker || !this._hass || (!this._opt("show_chapter_bar") && !this._opt("show_chapters"))) return;
+    try {
+      const res = await this._hass.callWS({ type: "bestmediacard/chapters", entity_id: speaker });
+      if (speaker !== this._speaker) return;
+      this._chap = { speaker, items: res.items || [], index: res.index };
+    } catch (err) {
+      this._chap = { speaker, items: [], index: null };
+    }
+    this._chapStruct = null;
+    this._renderChapbar();
+  }
+
+  _renderChapbar() {
+    const bar = this._$(".chapbar");
+    if (!bar || !this._hass) return;
+    const st = this._speaker ? this._hass.states[this._speaker] : null;
+    const badge = this._$(".np .badge");
+    if (!st || !this._opt("show_chapter_bar") || ["off", "unavailable"].includes(st.state) || !this._last?.[this._speaker]) {
+      bar.innerHTML = "";
+      this._chapStruct = null;
+      if (badge) badge.textContent = "";
+      return;
+    }
+    const a = st.attributes;
+    const chap = this._chap && this._chap.speaker === this._speaker ? this._chap : { items: [], index: null };
+    let items = chap.items;
+    let cur = chap.index ?? 0;
+    // the server index can lag behind a track change: prefer matching the title
+    const byTitle = a.media_title ? items.findIndex((c) => c.name === a.media_title) : -1;
+    if (byTitle >= 0) cur = byTitle;
+    if (items.length < 2) {
+      items = [{ index: 0, duration: a.media_duration || 1 }];
+      cur = 0;
+    }
+    cur = Math.min(Math.max(cur, 0), items.length - 1);
+
+    let pos = Number(a.media_position || 0);
+    if (st.state === "playing" && a.media_position_updated_at) {
+      pos += Math.max(0, (Date.now() - Date.parse(a.media_position_updated_at)) / 1000);
+    }
+    const dur = Number(a.media_duration || items[cur].duration || 0);
+    const pct = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
+
+    const struct = `${this._speaker}|${items.length}|${cur}`;
+    if (this._chapStruct !== struct) {
+      this._chapStruct = struct;
+      const jump = items.length > 1;
+      bar.classList.toggle("many", items.length > 30);
+      bar.innerHTML = items
+        .map((c, i) => {
+          const w = items.length > 30 ? 1 : Math.max(Number(c.duration) || 1, 1);
+          return `<button class="cseg ${i === cur ? "cur" : ""}" style="--w:${w}"
+                    ${jump ? `data-act="jump" data-i="${c.index}"` : ""} aria-label="Kapitel ${i + 1}">
+                    <span class="bar"><span class="fill" style="width:${i < cur ? 100 : 0}%"></span></span></button>`;
+        })
+        .join("");
+    }
+    const fill = bar.querySelector(".cseg.cur .fill");
+    if (fill) fill.style.width = `${pct.toFixed(2)}%`;
+    if (badge) badge.textContent = items.length > 1 ? `${cur + 1}/${items.length}` : "";
   }
 }
 
@@ -959,6 +1060,7 @@ const EDITOR_LABELS = {
   switch_size: "Größe des Player-Schalters oben",
   animations: "Animationen (Cover fliegen beim Öffnen/Schließen von Ordnern)",
   spacing: "Abstände und Ränder",
+  show_chapter_bar: "Kapitel-Leiste (Fortschritt pro Kapitel, Tippen springt dorthin)",
   show_chapters: "Kapitel-Knopf (Titel des laufenden Albums anzeigen und anspringen)",
   cover_size: "Größe des Covers in der Player-Leiste",
   columns: "Feste Anzahl Spalten (0 = automatisch nach Kachelgröße)",
@@ -1043,6 +1145,7 @@ class BestMediaCardEditor extends HTMLElement {
           { name: "show_names", selector: { boolean: {} } },
           { name: "show_tile_artist", selector: { boolean: {} } },
           { name: "show_now_playing", selector: { boolean: {} } },
+          { name: "show_chapter_bar", selector: { boolean: {} } },
           { name: "show_chapters", selector: { boolean: {} } },
           { name: "tile_size", selector: PERCENT(100, 500, 10, "px") },
           { name: "columns", selector: PERCENT(0, 10, 1, "") },
