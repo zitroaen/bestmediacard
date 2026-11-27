@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0] - 2026-11-27
+
+### Neu
+- `switch_size`: Größe des Player-Schalters oben (50–150 %)
+- `spacing`: Abstände und Ränder der ganzen Karte (25–150 %)
+- Das Ordner-Fenster nutzt jetzt den ganzen Platz über der Player-Leiste und deckt dabei auch den Player-Schalter ab
+- Ladeanzeige auf der angetippten Kachel, bis die Wiedergabe läuft
+
+### Behoben
+- Mehrfaches Antippen einer Kachel startete die Folge mehrfach neu. Die Karte nimmt jetzt keine weiteren Tipps an, bis die Wiedergabe läuft. Der Server ignoriert zusätzlich Wiederholungen derselben Kachel für einige Sekunden und spielt bei schnellem Wechsel nur die zuletzt gewählte.
+- Lange Titel und Künstlernamen überlappten benachbarte Kacheln. Sie werden jetzt sauber abgeschnitten.
+
 ## [0.5.0] - 2026-11-27
 
 ### Neu

@@ -144,6 +144,8 @@ class Manager:
         self.resume: dict[str, dict[str, Any]] = {}
         self._sessions: dict[str, Session] = {}
         self._generation: dict[str, int] = {}
+        self._play_locks: dict[str, asyncio.Lock] = {}
+        self._last_play: dict[str, tuple[str, float]] = {}
         self._cache: dict[str, tuple[float, Any]] = {}
         self.images: dict[str, str] = {}
         self._unsub_state = None
@@ -452,7 +454,19 @@ class Manager:
             await self._set_volume(entity_id, limit)
 
     async def play(self, entity_id: str, ref: str, max_volume: float) -> None:
-        """Play an item from the card."""
+        """Play an item from the card (repeated taps on the same item are ignored)."""
+        last = self._last_play.get(entity_id)
+        if last and last[0] == ref and time.monotonic() - last[1] < 8:
+            return
+        self._last_play[entity_id] = (ref, time.monotonic())
+        lock = self._play_locks.setdefault(entity_id, asyncio.Lock())
+        async with lock:
+            # another tap (different item) arrived while we waited: newest wins
+            if self._last_play.get(entity_id, ("", 0))[0] != ref:
+                return
+            await self._play(entity_id, ref, max_volume)
+
+    async def _play(self, entity_id: str, ref: str, max_volume: float) -> None:
         queue_id = self.player_id(entity_id)
         uri, resume = self._resolve_ref(ref)
         await self._clamp(entity_id, max_volume)

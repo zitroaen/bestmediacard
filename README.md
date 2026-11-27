@@ -75,6 +75,8 @@ show_chapters: true           # Kapitel-Knopf (Titel des laufenden Albums anspri
 tile_size: 220                # Kachelgröße: Mindestbreite in px (Spalten automatisch)
 columns: 0                    # oder feste Anzahl Spalten (0 = automatisch)
 button_size: 100              # Größe der Knöpfe in Prozent
+switch_size: 100              # Größe des Player-Schalters oben in Prozent
+spacing: 100                  # Abstände und Ränder in Prozent
 cover_size: 100               # Größe des Covers in der Player-Leiste in Prozent
 volume_dots: 6
 ```
@@ -82,6 +84,12 @@ volume_dots: 6
 Alle Werte außer `players` sind optional. Die Karte merkt sich pro Gerät den zuletzt gewählten Player.
 
 Am besten legst du ein eigenes Dashboard mit einer Ansicht vom Typ **Panel** an, die nur diese Karte enthält.
+
+### Mehr Platz auf großen Bildschirmen
+- Ansicht vom Typ **Panel** verwenden. In Masonry- oder Abschnitts-Ansichten bekommt die Karte nur eine schmale Spalte.
+- `layout: kiosk` plus [kiosk-mode](https://github.com/NemesisRE/kiosk-mode), um HA-Kopfzeile und Seitenleiste auszublenden
+- `switch_size`, `spacing`, `cover_size` und `button_size` verkleinern
+- `columns` für eine feste Spaltenzahl, `tile_size` für größere oder kleinere Kacheln
 
 ## iPad als Kinder-Gerät einrichten
 

@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.5.0";
+const CARD_VERSION = "0.6.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -27,6 +27,8 @@ const DEFAULTS = {
   show_player_names: true,
   columns: 0,
   button_size: 100,
+  switch_size: 100,
+  spacing: 100,
   show_chapters: true,
   cover_size: 100,
   volume_step: 5,
@@ -55,9 +57,9 @@ const STYLE = `
 
   /* All sizes scale with the card width (container query units). */
   .wrap {
-    --gap: clamp(10px, 2.4cqw, 22px);
+    --gap: calc(clamp(10px, 2.4cqw, 22px) * var(--sp, 1));
     --nav: clamp(48px, 9cqw, 88px);
-    --bs: 1; --cs: 1;
+    --bs: 1; --cs: 1; --ss: 1; --sp: 1;
     --btn: calc(clamp(42px, 9cqw, 88px) * var(--bs));
     --btn-main: calc(clamp(54px, 12cqw, 112px) * var(--bs));
     --cover: calc(clamp(96px, 19cqw, 210px) * var(--cs));
@@ -75,7 +77,8 @@ const STYLE = `
   .nav svg { width:60%; height:60%; fill: currentColor; }
   .nav.hidden { display:none; }
   /* player switch: segmented "slide switch" like the mode selector in Best Thermostat */
-  .seg { display:flex; gap:4px; padding:5px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none;
+  .seg { --nav: calc(clamp(40px, 8cqw, 84px) * var(--ss)); --font: max(12px, calc(clamp(12px, 1.9cqw, 19px) * min(1, var(--ss))));
+         display:flex; gap:4px; padding:4px; flex:1 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none;
          border-radius: calc(var(--nav) * .34); background: var(--secondary-background-color); }
   .seg::-webkit-scrollbar { display:none; }
   .seg button { flex:1 0 auto; min-height: calc(var(--nav) - 10px); padding: 0 clamp(10px, 2.2cqw, 22px);
@@ -93,8 +96,10 @@ const STYLE = `
   .hint { grid-column:1/-1; text-align:center; padding:40px 16px; color: var(--secondary-text-color); font-size: var(--font); }
 
   /* ---------- folder pop-up */
+  .area { position:relative; flex:1 1 auto; min-height:0; display:flex; flex-direction:column; gap: var(--gap); }
   .stage { position:relative; flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
-  .sheet-wrap { position:absolute; inset: calc(var(--gap) * -.4); z-index:5; display:flex; padding: calc(var(--gap) * .4);
+  /* the folder window covers the player switch too, so it gets all the space above the player bar */
+  .sheet-wrap { position:absolute; inset: 0; z-index:5; display:flex; padding: 0;
                 background: rgba(0,0,0,.38); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
                 border-radius: calc(var(--radius) * 1.2); animation: fade .18s; }
   .sheet-wrap.hidden { display:none; }
@@ -117,7 +122,8 @@ const STYLE = `
   .crumb .ci svg { width:62%; height:62%; fill: var(--primary-text-color); }
   .crumb.cur .ci { width: calc(var(--nav) * 1.1); height: calc(var(--nav) * 1.1); opacity:1;
                    box-shadow: 0 0 0 4px var(--card-background-color), 0 3px 10px rgba(0,0,0,.25); }
-  .crumb .cn { font-size: calc(var(--font) * 1.15); font-weight:700; white-space:nowrap; }
+  .crumb .cn { font-size: calc(var(--font) * 1.15); font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width: 40cqw; }
+  .crumb.cur { min-width:0; flex: 0 1 auto; }
   .crumb:active .ci { transform: scale(.94); }
   .sep { flex:none; display:flex; }
   .sep svg { width: calc(var(--nav) * .4); height: calc(var(--nav) * .4); fill: var(--primary-text-color); opacity:.45; }
@@ -126,11 +132,12 @@ const STYLE = `
 
   /* ---------- tiles */
   .grid { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
-          display:grid; gap: var(--gap); align-content:start; padding: 4px 4px var(--gap);
+          display:grid; gap: var(--gap); align-content:start; grid-auto-rows: max-content; padding: 4px 4px var(--gap);
           grid-template-columns: repeat(auto-fill, minmax(min(var(--tile), calc((100% - var(--gap)) / 2)), 1fr)); }
-  .tile { position:relative; border:none; padding: 14px 0 0; background:none; text-align:center;
-          display:flex; flex-direction:column; gap:6px; color: var(--primary-text-color); min-width:0; }
-  .cover { position:relative; z-index:1; aspect-ratio:1; width:100%; border-radius: var(--radius); overflow:hidden;
+  .tile { position:relative; border:none; padding: 14px 0 0; background:none; text-align:center; font:inherit;
+          display:flex; flex-direction:column; align-items:stretch; gap:6px; color: var(--primary-text-color);
+          min-width:0; max-width:100%; }
+  .cover { position:relative; z-index:1; aspect-ratio:1; width:100%; flex:none; border-radius: var(--radius); overflow:hidden;
            background: var(--secondary-background-color); display:flex; align-items:center; justify-content:center;
            box-shadow: 0 3px 10px rgba(0,0,0,.16); transition: transform .15s, box-shadow .15s; }
   .cover img { width:100%; height:100%; object-fit:cover; display:block; }
@@ -141,7 +148,12 @@ const STYLE = `
   .tile.folder::before { top:7px; left:7%; right:7%; opacity:.35; }
   .tile.folder::after { top:0; left:15%; right:15%; opacity:.18; }
   .tile:active .cover { transform: scale(.95); }
+  .tile.loading .cover::after { content:""; position:absolute; inset:0; margin:auto; width:30%; height:30%;
+          border-radius:50%; border: 6px solid rgba(255,255,255,.85); border-top-color: transparent;
+          box-shadow: 0 0 0 9999px rgba(0,0,0,.25); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .tile.active .cover { box-shadow: 0 0 0 5px var(--primary-color), 0 3px 10px rgba(0,0,0,.16); }
+  .name, .artist { display:block; width:100%; max-width:100%; min-width:0; }
   .name { font-size: var(--font); font-weight:600; line-height:1.2; overflow:hidden; text-overflow:ellipsis;
           display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .artist { font-size: calc(var(--font) * .8); color: var(--secondary-text-color); white-space:nowrap;
@@ -159,7 +171,8 @@ const STYLE = `
   .np svg { width:45%; height:45%; fill: var(--secondary-text-color); }
   .np:active { transform: scale(.96); }
   .side { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; justify-content:center; gap: calc(var(--gap) * .6); }
-  .meta { min-width:0; display:flex; flex-direction:column; }
+  .meta { min-width:0; max-width:100%; display:flex; flex-direction:column; overflow:hidden; }
+  .meta .t, .meta .a { max-width:100%; }
   .meta .t { font-size: calc(var(--font) * 1.1); font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .meta .a { font-size: calc(var(--font) * .9); color: var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .meta:empty { display:none; }
@@ -278,11 +291,13 @@ class BestMediaCard extends HTMLElement {
       <style>${STYLE}</style>
       <ha-card>
         <div class="wrap">
+          <div class="area">
           <div class="top">
             <div class="seg" role="tablist"></div>
           </div>
           <div class="stage">
             <div class="grid main"></div>
+          </div>
             <div class="sheet-wrap hidden" data-act="close">
               <div class="sheet" data-act="noop">
                 <div class="shead">
@@ -329,6 +344,8 @@ class BestMediaCard extends HTMLElement {
     wrap.style.setProperty("--tile", `${this._opt("tile_size")}px`);
     wrap.style.setProperty("--bs", Number(this._opt("button_size")) / 100);
     wrap.style.setProperty("--cs", Number(this._opt("cover_size")) / 100);
+    wrap.style.setProperty("--ss", Number(this._opt("switch_size")) / 100);
+    wrap.style.setProperty("--sp", Number(this._opt("spacing")) / 100);
     this.shadowRoot.querySelector(".chapbtn")?.classList.toggle("hidden", !this._opt("show_chapters"));
     const cols = Number(this._opt("columns"));
     this.shadowRoot.querySelectorAll(".grid").forEach((grid) => {
@@ -642,6 +659,26 @@ class BestMediaCard extends HTMLElement {
   }
 
   async _play(el) {
+    // Ignore further taps until the requested item actually plays (prevents restarting it again and again).
+    if (this._pending) return;
+    if (this._active === el.dataset.id && this._hass.states[this._speaker]?.state === "playing" &&
+        Date.now() - (this._activeAt || 0) < 15000) return;
+    this._pending = true;
+    this._activeAt = Date.now();
+    el.classList.add("loading");
+    try {
+      await this._playInner(el);
+      const until = Date.now() + 8000;
+      while (Date.now() < until && this._hass.states[this._speaker]?.state !== "playing") {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    } finally {
+      this._pending = false;
+      this.shadowRoot.querySelectorAll(".tile.loading").forEach((t) => t.classList.remove("loading"));
+    }
+  }
+
+  async _playInner(el) {
     this._active = el.dataset.id;
     this.shadowRoot.querySelectorAll(".tile.active").forEach((t) => t.classList.remove("active"));
     el.classList.add("active");
@@ -776,6 +813,8 @@ const EDITOR_LABELS = {
   show_now_playing: "Titel und Künstler im Player (was gerade läuft)",
   tile_size: "Kachelgröße (Mindestbreite, bestimmt die Spaltenzahl automatisch)",
   button_size: "Größe der Knöpfe",
+  switch_size: "Größe des Player-Schalters oben",
+  spacing: "Abstände und Ränder",
   show_chapters: "Kapitel-Knopf (Titel des laufenden Albums anzeigen und anspringen)",
   cover_size: "Größe des Covers in der Player-Leiste",
   columns: "Feste Anzahl Spalten (0 = automatisch nach Kachelgröße)",
@@ -863,6 +902,8 @@ class BestMediaCardEditor extends HTMLElement {
           { name: "tile_size", selector: PERCENT(100, 500, 10, "px") },
           { name: "columns", selector: PERCENT(0, 10, 1, "") },
           { name: "button_size", selector: PERCENT(50, 200, 5) },
+          { name: "switch_size", selector: PERCENT(50, 150, 5) },
+          { name: "spacing", selector: PERCENT(25, 150, 5) },
           { name: "cover_size", selector: PERCENT(50, 250, 5) },
           { name: "volume_dots", selector: PERCENT(3, 12, 1, "") },
         ],
