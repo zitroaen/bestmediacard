@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.11.0] - 2026-11-29
+
+### Neu
+- **Zeitsteuerung** für Ordner und Einträge (Eltern-Ansicht → Eintrag → „⏰ Zeitsteuerung“): beliebig viele Sperrzeiten mit Wochentagen und Uhrzeit, auch über Mitternacht (z. B. 19:00–07:00). Die Sperre eines Ordners gilt für alles darin.
+- **Einzelne Einträge automatischer Ordner anpassen:** In der Vorschau hat jede Folge „Anpassen“. Damit lassen sich eigener Name, eigenes Bild und eine eigene Zeitsteuerung festlegen.
+- **Zwei Darstellungen während der Sperrzeit:**
+  - *Ganz ausblenden*
+  - *Sichtbar, aber gesperrt:* Die Kachel wird ausgegraut und trägt ein großes Symbol, entweder 🌙 Mond („schläft gerade“, nach dem Vorbild von Ok-to-wake-Uhren), 🔒 Schloss oder ⏳ Sanduhr. Beim Antippen wackelt die Kachel, beim Mond steigen „Zzz“ auf, die Sanduhr dreht sich. Es wird nichts abgespielt.
+- Optional: **laufende Wiedergabe anhalten**, sobald die Sperre beginnt
+- Karten aktualisieren sich genau zu Beginn und Ende jeder Sperrzeit. Ein offener Ordner, der gesperrt wird, schließt sich.
+- Die Sperre wird auch auf dem Server durchgesetzt. Gesperrte Inhalte lassen sich nicht abspielen, auch nicht über eine veraltete Karte.
+- Eltern-Ansicht zeigt „gerade gesperrt/verfügbar“, Baum und Vorschau markieren zeitgesteuerte Einträge mit ⏰ bzw. 🌙
+
 ## [0.10.2] - 2026-11-27
 
 ### Behoben

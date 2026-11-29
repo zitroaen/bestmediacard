@@ -31,6 +31,7 @@ for n in ["homeassistant.components.http.auth", "homeassistant.components.websoc
           "homeassistant.helpers.device_registry", "homeassistant.helpers.entity_registry",
           "homeassistant.helpers.event", "homeassistant.helpers.storage", "homeassistant.helpers.aiohttp_client",
           "homeassistant.helpers.config_validation", "homeassistant.helpers.typing", "homeassistant.helpers.http",
+          "homeassistant.util.dt",
           "homeassistant", "music_assistant_models.enums"]:
     stub(n)
 sys.modules["homeassistant.exceptions"].HomeAssistantError = type("HomeAssistantError", (Exception,), {})

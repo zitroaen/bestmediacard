@@ -12,6 +12,7 @@ Ein kinderfreundlicher Player für Home Assistant: Hörbücher, Hörspiele und L
 - **Fortsetzen:** pro Ordner/Eintrag einstellbar (vererbt sich), z. B. Hörspiele an der letzten Stelle fortsetzen, Lieder immer von vorne
 - **Player-Schalter:** Das Kind wählt in einem Schiebeschalter zwischen den Playern, die in der Karte konfiguriert sind. Auf Wunsch zieht die laufende Musik mit in den neuen Raum.
 - **Lautstärke-Limit pro Player:** gilt nur für Bedienung über die Karte. Ist ein Player lauter eingestellt, wird er bei der nächsten Aktion auf der Karte (Start, Pause, Weiter, Lauter/Leiser) auf das Limit gesetzt. Was ihr in der Sonos-App oder am Gerät macht, bleibt unberührt.
+- **Zeitsteuerung:** Ordner und einzelne Einträge (auch in automatischen Ordnern) zu festen Zeiten sperren: ausblenden oder ausgegraut mit Mond 🌙, Schloss 🔒 oder Sanduhr ⏳ anzeigen, optional die laufende Wiedergabe anhalten
 - **Ordner als Pop-up** mit Bilder-Pfad (Haus › Ordner › Unterordner) und großem Zurück-Pfeil, Tipp daneben schließt
 - **Kapitel:** Leiste mit einem Segment pro Kapitel samt Fortschritt und „3/9“ am Cover, Tipp springt dorthin. Optional zusätzlich eine Liste mit Kapitelnamen.
 - **Cover-Großansicht:** Tipp auf das Cover in der Player-Leiste zeigt es bildschirmfüllend

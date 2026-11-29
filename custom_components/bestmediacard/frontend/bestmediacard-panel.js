@@ -13,6 +13,37 @@ const SOURCE_LABEL = {
 };
 const SORT_LABEL = { natural: "Name (Folge 2 vor Folge 10)", year: "Jahr aufsteigend", year_desc: "Jahr absteigend", source: "Wie in der Quelle" };
 const RESUME_LABEL = { inherit: "Wie übergeordneter Ordner", on: "Ja, an letzter Stelle fortsetzen", off: "Nein, immer von vorne" };
+const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const SYMBOL_LABEL = { moon: "🌙 Mond (schläft gerade)", lock: "🔒 Schloss", hourglass: "⏳ Sanduhr (später wieder)" };
+const MODE_LABEL = {
+  lock: "Sichtbar, aber deutlich gesperrt (ausgegraut mit Symbol)",
+  hide: "Ganz ausblenden",
+};
+const defaultSchedule = () => ({ enabled: true, mode: "lock", symbol: "moon", stop: false, windows: [{ days: [], from: "19:00", to: "07:00" }] });
+
+/** Same rule as the backend: locked if now lies in one of the windows (over midnight allowed). */
+function scheduleLocked(sched, now = new Date()) {
+  if (!sched || !sched.enabled || !(sched.windows || []).length) return false;
+  const mins = (t) => {
+    const [h, m] = String(t || "0:0").split(":").map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+  const wd = (d) => (d.getDay() + 6) % 7; // Monday = 0
+  const cur = now.getHours() * 60 + now.getMinutes();
+  for (const w of sched.windows) {
+    const days = w.days && w.days.length ? w.days : [0, 1, 2, 3, 4, 5, 6];
+    const a = mins(w.from), b = mins(w.to);
+    const today = wd(now), yesterday = (today + 6) % 7;
+    if (b > a) {
+      if (days.includes(today) && cur >= a && cur < b) return true;
+    } else {
+      if (days.includes(today) && cur >= a) return true;
+      if (days.includes(yesterday) && cur < b) return true;
+    }
+  }
+  return false;
+}
+
 const TYPE_TO_SOURCE = { playlist: "playlist", artist: "artist", album: "album" };
 
 class BestMediaCardPanel extends HTMLElement {
@@ -124,7 +155,9 @@ class BestMediaCardPanel extends HTMLElement {
         const ico = n.type === "folder" ? (n.source?.type && n.source.type !== "manual" ? "🔄" : "📁") : "🎵";
         const row = `<div class="tnode ${n.id === this._sel ? "sel" : ""} ${n.hidden ? "hid" : ""}"
           style="padding-left:${12 + depth * 20}px" data-act="select" data-id="${n.id}">
-          ${ico} ${esc(n.name || "(ohne Namen)")}${n.hidden ? " · ausgeblendet" : ""}</div>`;
+          ${ico} ${esc(n.name || "(ohne Namen)")}${n.hidden ? " · ausgeblendet" : ""}${
+            n.schedule && n.schedule.enabled ? (scheduleLocked(n.schedule) ? " 🌙" : " ⏰") : ""
+          }</div>`;
         const kids = n.type === "folder" && (!n.source || n.source.type === "manual") ? this._renderTree(n.id, depth + 1) : "";
         return row + kids;
       })
@@ -159,6 +192,75 @@ class BestMediaCardPanel extends HTMLElement {
       .join("")}</select>`;
   }
 
+  /** Editor for locked time windows. `ovr` = uri of an entry in an automatic folder (optional). */
+  _renderSchedule(sched, ovr = "") {
+    const o = ovr ? ` data-ovr="${esc(ovr)}"` : "";
+    if (!sched || !sched.enabled) {
+      return `<h3>⏰ Zeitsteuerung</h3>
+        <p class="hint">Zu bestimmten Zeiten nicht verfügbar machen, z. B. abends ab 19 Uhr.</p>
+        <button data-act="sched-on"${o}>Zeitsteuerung einrichten</button>`;
+    }
+    const locked = scheduleLocked(sched);
+    const windows = (sched.windows || [])
+      .map((w, i) => {
+        const chips = DAYS.map((d, di) => {
+          const on = !w.days || !w.days.length || w.days.includes(di);
+          return `<button class="chip ${on ? "on" : ""}" data-act="sched-day" data-w="${i}" data-d="${di}"${o}>${d}</button>`;
+        }).join("");
+        return `<div class="win">
+          <div class="chips">${chips}</div>
+          <div class="row">
+            <span>von</span><input type="time" data-wf="from" data-w="${i}" value="${esc(w.from)}"${o}>
+            <span>bis</span><input type="time" data-wf="to" data-w="${i}" value="${esc(w.to)}"${o}>
+            <button class="danger" data-act="sched-win-del" data-w="${i}"${o}>✕</button>
+          </div></div>`;
+      })
+      .join("");
+    return `<h3>⏰ Zeitsteuerung <span class="status ${locked ? "off" : "on"}">${locked ? "gerade gesperrt" : "gerade verfügbar"}</span></h3>
+      <label class="cb"><input type="checkbox" data-sf="enabled" checked${o}> aktiv</label>
+      <label>Gesperrte Zeiten (über Mitternacht geht, z. B. 19:00 bis 07:00)</label>
+      ${windows}
+      <button data-act="sched-win-add"${o}>+ Sperrzeit</button>
+      <label>Während der Sperrzeit</label>
+      <select data-sf="mode"${o}>${Object.entries(MODE_LABEL)
+        .map(([k, l]) => `<option value="${k}" ${k === sched.mode ? "selected" : ""}>${esc(l)}</option>`)
+        .join("")}</select>
+      ${
+        sched.mode === "hide"
+          ? ""
+          : `<label>Symbol für die Kinder</label><select data-sf="symbol"${o}>${Object.entries(SYMBOL_LABEL)
+              .map(([k, l]) => `<option value="${k}" ${k === sched.symbol ? "selected" : ""}>${esc(l)}</option>`)
+              .join("")}</select>`
+      }
+      <label class="cb"><input type="checkbox" data-sf="stop" ${sched.stop ? "checked" : ""}${o}>
+        Laufende Wiedergabe anhalten, wenn die Sperre beginnt</label>`;
+  }
+
+  _schedTarget(node, ovr, create = true) {
+    if (!ovr) return node;
+    node.overrides = node.overrides || {};
+    if (!node.overrides[ovr] && create) node.overrides[ovr] = { name: "", image: "", schedule: {} };
+    return node.overrides[ovr];
+  }
+
+  _renderOverride(n) {
+    const uri = this._ovrUri;
+    if (!uri || !this._preview || this._preview.id !== n.id) return "";
+    const item = this._preview.items.find((c) => c.uri === uri);
+    if (!item) return "";
+    const ov = (n.overrides || {})[uri] || { name: "", image: "", schedule: {} };
+    return `<div class="panel sub">
+      <div class="spkhead"><b>Eintrag anpassen: ${esc(item.name)}</b>
+        <button data-act="ovr-close">Fertig</button></div>
+      <label>Anderer Name (leer = aus der Quelle)</label>
+      <input data-of="name" data-ovr="${esc(uri)}" value="${esc(ov.name)}" placeholder="${esc(item.name)}">
+      <label>Anderes Bild (leer = Cover aus der Quelle)</label>
+      <input data-of="image" data-ovr="${esc(uri)}" value="${esc(ov.image)}" placeholder="/local/kinder/bild.png">
+      ${this._renderSchedule(ov.schedule, uri)}
+      <div class="row actions"><button class="danger" data-act="ovr-reset" data-uri="${esc(uri)}">Anpassung entfernen</button></div>
+    </div>`;
+  }
+
   _renderEditor(n) {
     const isFolder = n.type === "folder";
     const src = n.source || { type: "manual", uri: "", sort: "natural" };
@@ -185,15 +287,21 @@ class BestMediaCardPanel extends HTMLElement {
           ? this._preview.items
               .map((c) => {
                 const hidden = (n.excluded || []).includes(c.uri);
-                return `<label class="pv ${hidden ? "hid" : ""}">
-                  <input type="checkbox" data-act="toggle-ex" data-uri="${esc(c.uri)}" ${hidden ? "" : "checked"}>
-                  ${c.image ? `<img src="${esc(c.image)}">` : ""}<span>${esc(c.name)}</span></label>`;
+                const ov = (n.overrides || {})[c.uri];
+                const timed = ov && ov.schedule && ov.schedule.enabled;
+                const lockedNow = timed && scheduleLocked(ov.schedule);
+                return `<div class="pv ${hidden ? "hid" : ""} ${this._ovrUri === c.uri ? "sel" : ""}">
+                  <label class="pvimg"><input type="checkbox" data-act="toggle-ex" data-uri="${esc(c.uri)}" ${hidden ? "" : "checked"}>
+                  ${c.image || (ov && ov.image) ? `<img src="${esc((ov && ov.image) || c.image)}">` : `<span class="ph"></span>`}</label>
+                  <span>${timed ? (lockedNow ? "🌙 " : "⏰ ") : ""}${esc((ov && ov.name) || c.name)}</span>
+                  <button class="mini" data-act="ovr-edit" data-uri="${esc(c.uri)}">Anpassen</button></div>`;
               })
               .join("") || '<p class="hint">Keine Einträge gefunden.</p>'
           : "";
       preview = `<h3>Inhalt der Quelle</h3>
-        <p class="hint">Haken entfernen, um einzelne Kacheln auszublenden.</p>
+        <p class="hint">Haken entfernen, um einzelne Kacheln auszublenden. „Anpassen“ ändert Name, Bild oder Zeitsteuerung eines einzelnen Eintrags.</p>
         <button data-act="preview">Vorschau laden</button>
+        ${this._renderOverride(n)}
         <div class="pvlist">${list}</div>`;
     }
 
@@ -217,7 +325,9 @@ class BestMediaCardPanel extends HTMLElement {
              ${searchBox}`
       }
       <label>Fortsetzen</label>${this._select("resume", "resume", n.resume || "inherit", RESUME_LABEL)}
-      <label class="cb"><input type="checkbox" data-field="hidden" ${n.hidden ? "checked" : ""}> Ausblenden</label>
+      <label class="cb"><input type="checkbox" data-field="hidden" ${n.hidden ? "checked" : ""}> Dauerhaft ausblenden</label>
+      ${this._renderSchedule(n.schedule)}
+      ${isFolder ? '<p class="hint">Die Zeitsteuerung eines Ordners gilt für alles darin.</p>' : ""}
       <div class="row actions">
         <button data-act="move" data-dir="-1">↑</button>
         <button data-act="move" data-dir="1">↓</button>
@@ -264,6 +374,7 @@ class BestMediaCardPanel extends HTMLElement {
       case "select":
         this._sel = el.dataset.id || null;
         this._results = [];
+        this._ovrUri = null;
         break;
       case "add": {
         let parent = null;
@@ -343,6 +454,48 @@ class BestMediaCardPanel extends HTMLElement {
         this._touch();
         break;
       }
+      case "sched-on": {
+        if (!sel) return;
+        const t = this._schedTarget(sel, el.dataset.ovr);
+        t.schedule = defaultSchedule();
+        this._touch();
+        break;
+      }
+      case "sched-day": {
+        if (!sel) return;
+        const w = this._schedTarget(sel, el.dataset.ovr).schedule.windows[Number(el.dataset.w)];
+        let days = w.days && w.days.length ? [...w.days] : [0, 1, 2, 3, 4, 5, 6];
+        const d = Number(el.dataset.d);
+        days = days.includes(d) ? days.filter((x) => x !== d) : [...days, d].sort();
+        w.days = days.length === 7 ? [] : days.length ? days : [d === 0 ? 1 : 0]; // never "no day"
+        this._touch();
+        break;
+      }
+      case "sched-win-add": {
+        if (!sel) return;
+        const sc = this._schedTarget(sel, el.dataset.ovr).schedule;
+        sc.windows = [...(sc.windows || []), { days: [], from: "19:00", to: "07:00" }];
+        this._touch();
+        break;
+      }
+      case "sched-win-del": {
+        if (!sel) return;
+        const sc = this._schedTarget(sel, el.dataset.ovr).schedule;
+        sc.windows.splice(Number(el.dataset.w), 1);
+        this._touch();
+        break;
+      }
+      case "ovr-edit":
+        this._ovrUri = this._ovrUri === el.dataset.uri ? null : el.dataset.uri;
+        break;
+      case "ovr-close":
+        this._ovrUri = null;
+        break;
+      case "ovr-reset":
+        if (sel && sel.overrides) delete sel.overrides[el.dataset.uri];
+        this._ovrUri = null;
+        this._touch();
+        break;
       case "save":
         this._save();
         return;
@@ -365,6 +518,15 @@ class BestMediaCardPanel extends HTMLElement {
       if (key === "volume_step") val = Number(value) / 100;
       else if (t.type === "range" || t.type === "number") val = Number(value);
       this._cfg.settings[key] = val;
+    } else if ((t.dataset.sf || t.dataset.wf || t.dataset.of) && this._sel) {
+      const node = this._node(this._sel);
+      const target = this._schedTarget(node, t.dataset.ovr);
+      if (t.dataset.of) target[t.dataset.of] = value;
+      else {
+        target.schedule = target.schedule && Object.keys(target.schedule).length ? target.schedule : defaultSchedule();
+        if (t.dataset.sf) target.schedule[t.dataset.sf] = value;
+        else target.schedule.windows[Number(t.dataset.w)][t.dataset.wf] = value;
+      }
     } else if (t.dataset.field && this._sel) {
       const n = this._node(this._sel);
       this._setPath(n, t.dataset.field, value);
@@ -481,6 +643,18 @@ const STYLE = `
   .pv img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; }
   .pv input { position:absolute; top:6px; left:6px; width:20px; height:20px; }
   .pv.hid img { opacity:.3; }
+  .win { padding:8px 10px; margin-bottom:8px; border-radius:10px; background: var(--secondary-background-color); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .chip { padding:6px 10px; border-radius:99px; font-size:13px; }
+  .chip.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; }
+  .win .row input[type=time] { flex: 0 1 140px; }
+  .status { font-size:12px; font-weight:600; padding:2px 8px; border-radius:99px; margin-left:8px; vertical-align:middle; }
+  .status.on { background:#c8e6c9; color:#1b5e20; } .status.off { background:#283593; color:#fff; }
+  .panel.sub { margin:12px 0; border: 2px solid var(--primary-color); }
+  .pv.sel { outline: 3px solid var(--primary-color); border-radius:10px; }
+  .pv .pvimg { position:relative; margin:0; }
+  .pv .ph { display:block; width:100%; aspect-ratio:1; border-radius:8px; background: var(--divider-color); }
+  button.mini { padding:4px 8px; font-size:12px; }
   .spkhead { display:flex; gap:12px; align-items:baseline; } .spkhead small { color: var(--secondary-text-color); flex:1; }
   .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:0 16px; } .grid2 .full { grid-column: 1 / -1; }
 `;

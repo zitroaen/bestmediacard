@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.10.2";
+const CARD_VERSION = "0.11.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -13,6 +13,9 @@ const P = {
   music: "M21,3V15.5A3.5,3.5 0 0,1 17.5,19A3.5,3.5 0 0,1 14,15.5A3.5,3.5 0 0,1 17.5,12C18.04,12 18.55,12.12 19,12.34V6.47L9,8.6V17.5A3.5,3.5 0 0,1 5.5,21A3.5,3.5 0 0,1 2,17.5A3.5,3.5 0 0,1 5.5,14C6.04,14 6.55,14.12 7,14.34V6L21,3Z",
   folder: "M20,6H12L10,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8A2,2 0 0,0 20,6Z",
   list: "M7,13V11H21V13H7M7,19V17H21V19H7M7,7V5H21V7H7M3,8V5H2V4H4V8H3M2,17V16H5V20H2V19H4V18.5H3V17.5H4V17H2M4.25,10A0.75,0.75 0 0,1 5,10.75C5,10.95 4.92,11.14 4.79,11.27L3.12,13H5V14H2V13.08L4,11H2V10H4.25Z",
+  moon: "M17.75,4.09L15.22,6.03L16.13,9.09L13.5,7.28L10.87,9.09L11.78,6.03L9.25,4.09L12.44,4L13.5,1L14.56,4L17.75,4.09M21.25,11L19.61,12.25L20.2,14.23L18.5,13.06L16.8,14.23L17.39,12.25L15.75,11L17.81,10.95L18.5,9L19.19,10.95L21.25,11M18.97,15.95C19.8,15.87 20.69,17.05 20.16,17.8C19.84,18.25 19.5,18.67 19.08,19.07C15.17,23 8.84,23 4.94,19.07C1.03,15.17 1.03,8.83 4.94,4.93C5.34,4.53 5.76,4.17 6.21,3.85C6.96,3.32 8.14,4.21 8.06,5.04C7.79,7.9 8.75,10.87 10.95,13.06C13.14,15.26 16.1,16.22 18.97,15.95Z",
+  lock: "M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z",
+  hourglass: "M6,2V8H6V8L10,12L6,16V16H6V22H18V16H18V16L14,12L18,8V8H18V2H6M16,16.5V20H8V16.5L12,12.5L16,16.5M12,11.5L8,7.5V4H16V7.5L12,11.5Z",
   chevron: "M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z",
   speaker: "M12,12A3,3 0 0,0 9,15A3,3 0 0,0 12,18A3,3 0 0,0 15,15A3,3 0 0,0 12,12M12,20A5,5 0 0,1 7,15A5,5 0 0,1 12,10A5,5 0 0,1 17,15A5,5 0 0,1 12,20M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8C10.89,8 10,7.1 10,6C10,4.89 10.89,4 12,4M17,2H7C5.89,2 5,2.89 5,4V20A2,2 0 0,0 7,22H17A2,2 0 0,0 19,20V4C19,2.89 18.1,2 17,2Z",
 };
@@ -163,6 +166,31 @@ const STYLE = `
   .pile.top { inset:9%; }
   .tile.folder:active .pile:not(.top) { transform: translate(var(--x, 0), var(--y, 0)) rotate(calc(var(--r, 0deg) * 1.6)); }
   .tile:active .cover { transform: scale(.95); }
+
+  /* ---------- locked (time controlled) tiles: greyed out + big symbol */
+  .tile.locked .cover > img, .tile.locked .pile img { filter: grayscale(1) brightness(.72) contrast(.9); }
+  .tile.locked .cover > svg { opacity:.35; }
+  .tile.locked.sym-moon .cover:not(:has(.pile))::after, .tile.locked.sym-moon .pile.top::after {
+          content:""; position:absolute; inset:0; background: rgba(26, 35, 92, .35); }
+  .tile.locked .name, .tile.locked .artist { opacity:.55; }
+  .lockbadge { position:absolute; z-index:3; left:50%; top:50%; width:44%; aspect-ratio:1; transform: translate(-50%, -50%);
+               border-radius:50%; display:flex; align-items:center; justify-content:center;
+               background:#1a237e; box-shadow: 0 4px 14px rgba(0,0,0,.35), 0 0 0 4px rgba(255,255,255,.85); }
+  .lockbadge svg { width:58%; height:58%; fill:#ffd54f; opacity:1; }
+  .sym-lock .lockbadge { background:#37474f; } .sym-lock .lockbadge svg { fill:#fff; }
+  .sym-hourglass .lockbadge { background:#e65100; } .sym-hourglass .lockbadge svg { fill:#fff; }
+  .tile.locked:active .cover { transform:none; }
+  .tile.nope { animation: nope .5s ease-in-out; }
+  @keyframes nope { 0%,100% { transform: rotate(0); } 20% { transform: rotate(-4deg); } 40% { transform: rotate(4deg); }
+                    60% { transform: rotate(-3deg); } 80% { transform: rotate(2deg); } }
+  .tile.nope .lockbadge { animation: badge .5s ease-in-out; }
+  .sym-hourglass.nope .lockbadge svg { animation: flip .6s ease-in-out; }
+  @keyframes badge { 50% { transform: translate(-50%, -50%) scale(1.18); } }
+  @keyframes flip { to { transform: rotate(180deg); } }
+  .zzz { position:absolute; z-index:4; left:58%; top:30%; font-weight:800; color:#fff; pointer-events:none;
+         text-shadow: 0 2px 6px rgba(26,35,126,.8); font-size: calc(var(--tile, 200px) * .12); animation: zzz 1.6s ease-out forwards; }
+  @keyframes zzz { from { opacity:0; transform: translate(0, 0) scale(.6); } 20% { opacity:1; }
+                   to { opacity:0; transform: translate(40%, -160%) scale(1.3); } }
   .tile.loading .cover::after { content:""; position:absolute; inset:0; margin:auto; width:30%; height:30%;
           border-radius:50%; border: 6px solid rgba(255,255,255,.85); border-top-color: transparent;
           box-shadow: 0 0 0 9999px rgba(0,0,0,.25); animation: spin .8s linear infinite; }
@@ -399,6 +427,13 @@ class BestMediaCard extends HTMLElement {
       if (folderId) {
         // ignore late answers for folders that are no longer open
         if (this._stack[this._stack.length - 1]?.id !== folderId) return;
+        if (res.locked) {
+          // the folder just became unavailable (time control): back to the start page
+          this._stack = [];
+          this._goto();
+          this._load(null);
+          return;
+        }
         this._subItems = res.items;
       } else {
         this._items = res.items;
@@ -462,6 +497,13 @@ class BestMediaCard extends HTMLElement {
           : icon(P.music);
         const name = showName && it.name ? `<div class="name">${esc(it.name)}</div>` : "";
         const artist = showArtist && it.artist ? `<div class="artist">${esc(it.artist)}</div>` : "";
+        if (it.locked) {
+          // unavailable right now: greyed out with a big symbol (moon = "sleeping"), tap only wiggles
+          const sym = ["moon", "lock", "hourglass"].includes(it.locked.symbol) ? it.locked.symbol : "moon";
+          return `<button class="tile ${it.kind} locked sym-${sym}" data-act="locked" data-id="${esc(it.id)}"
+                    aria-label="${esc(it.name)} (gerade nicht verfügbar)" aria-disabled="true">
+                    <div class="cover">${img}<span class="lockbadge">${icon(P[sym])}</span></div>${name}${artist}</button>`;
+        }
         return `<button class="tile ${it.kind} ${it.id === this._active ? "active" : ""}"
                   data-act="${it.kind === "folder" ? "open" : "play"}" data-id="${esc(it.id)}" aria-label="${esc(it.name)}">
                   <div class="cover">${img}</div>${name}${artist}</button>`;
@@ -667,7 +709,7 @@ class BestMediaCard extends HTMLElement {
     // Toddler protection: ignore rapid repeated taps on play/transport.
     const guard = ["play", "play_pause", "next", "previous", "jump"].includes(act)
       ? Number(this._opt("tap_guard_ms"))
-      : ["zoom", "unzoom", "noop", "close", "chapters", "unchap"].includes(act) ? 0 : 250;
+      : ["zoom", "unzoom", "noop", "close", "chapters", "unchap"].includes(act) ? 0 : act === "locked" ? 500 : 250;
     if (now - this._lastTap < guard) return;
     this._lastTap = now;
 
@@ -680,6 +722,9 @@ class BestMediaCard extends HTMLElement {
         this._$(".zoom").classList.add("hidden");
         break;
       case "noop":
+        break;
+      case "locked":
+        this._nope(el);
         break;
       case "chapters":
         this._openChapters();
@@ -764,6 +809,25 @@ class BestMediaCard extends HTMLElement {
     this.shadowRoot.querySelectorAll(".tile.active").forEach((t) => t.classList.remove("active"));
     el.classList.add("active");
     await this._call(el, { type: "bestmediacard/play", ref: el.dataset.id });
+  }
+
+  /** Feedback when a locked tile is tapped: wiggle, and sleepy "Zzz" for the moon. */
+  _nope(el) {
+    el.classList.remove("nope");
+    void el.offsetWidth;
+    el.classList.add("nope");
+    if (el.classList.contains("sym-moon")) {
+      const cover = el.querySelector(".cover");
+      ["z", "Z", "Z"].forEach((ch, i) => {
+        const z = document.createElement("span");
+        z.className = "zzz";
+        z.textContent = ch;
+        z.style.animationDelay = `${i * 0.25}s`;
+        z.style.left = `${58 + i * 8}%`;
+        cover.appendChild(z);
+        setTimeout(() => z.remove(), 2400);
+      });
+    }
   }
 
   async _openChapters() {

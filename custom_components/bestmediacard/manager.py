@@ -23,11 +23,14 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
+    async_track_point_in_time,
     async_track_state_change_event,
     async_track_time_interval,
 )
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
+from .schedule import MODES, SYMBOLS, is_locked, next_boundary, parse_time
 from .const import (
     CACHE_SECONDS,
     DEFAULT_SETTINGS,
@@ -108,6 +111,40 @@ SOURCE_SCHEMA = vol.Schema(
     extra=vol.REMOVE_EXTRA,
 )
 
+def _hhmm(value: Any) -> str:
+    t = parse_time(str(value))
+    return f"{t.hour:02d}:{t.minute:02d}"
+
+
+WINDOW_SCHEMA = vol.Schema(
+    {
+        vol.Optional("days", default=list): [vol.All(vol.Coerce(int), vol.Range(min=0, max=6))],
+        vol.Optional("from", default="19:00"): vol.All(str, _hhmm),
+        vol.Optional("to", default="07:00"): vol.All(str, _hhmm),
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
+SCHEDULE_SCHEMA = vol.Schema(
+    {
+        vol.Optional("enabled", default=False): bool,
+        vol.Optional("mode", default="lock"): vol.In(MODES),
+        vol.Optional("symbol", default="moon"): vol.In(SYMBOLS),
+        vol.Optional("stop", default=False): bool,
+        vol.Optional("windows", default=list): [WINDOW_SCHEMA],
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
+OVERRIDE_SCHEMA = vol.Schema(
+    {
+        vol.Optional("name", default=""): str,
+        vol.Optional("image", default=""): str,
+        vol.Optional("schedule", default=dict): SCHEDULE_SCHEMA,
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
 NODE_SCHEMA = vol.Schema(
     {
         vol.Required("id"): str,
@@ -121,6 +158,9 @@ NODE_SCHEMA = vol.Schema(
         vol.Optional("uri", default=""): URI,
         vol.Optional("source", default=dict): SOURCE_SCHEMA,
         vol.Optional("excluded", default=list): [str],
+        vol.Optional("schedule", default=dict): SCHEDULE_SCHEMA,
+        # per entry changes inside automatic folders, keyed by media uri
+        vol.Optional("overrides", default=dict): {str: OVERRIDE_SCHEMA},
     },
     extra=vol.REMOVE_EXTRA,
 )
@@ -198,6 +238,7 @@ class Manager:
         self._unsub_state = None
         self._unsub_interval = None
         self._unsub_refresh = None
+        self._unsub_boundary = None
         self._listeners: set[Callable[[dict[str, Any]], None]] = set()
         self._refreshing = False
 
@@ -222,6 +263,7 @@ class Manager:
             self.hass, self._on_interval, timedelta(seconds=15)
         )
         self._schedule_refresh()
+        self._schedule_boundary()
 
     @callback
     def async_stop(self) -> None:
@@ -235,6 +277,9 @@ class Manager:
         if self._unsub_refresh:
             self._unsub_refresh()
             self._unsub_refresh = None
+        if self._unsub_boundary:
+            self._unsub_boundary()
+            self._unsub_boundary = None
         self._resume_store.async_delay_save(lambda: self.resume, 0)
 
     async def async_save_config(self, config: dict[str, Any]) -> dict[str, Any]:
@@ -251,6 +296,7 @@ class Manager:
         self._cache.clear()
         await self._store.async_save(self.config)
         self._schedule_refresh()
+        self._schedule_boundary()
         self._notify("config")
         return self.config
 
@@ -519,6 +565,79 @@ class Manager:
     # Card API
     # ------------------------------------------------------------------ #
 
+    # ------------------------------------------------------------------ #
+    # Time based locking
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _lock_info(schedule: dict[str, Any] | None, now: Any) -> dict[str, Any] | None:
+        if schedule and is_locked(schedule, now):
+            return {
+                "mode": schedule.get("mode", "lock"),
+                "symbol": schedule.get("symbol", "moon"),
+                "stop": bool(schedule.get("stop")),
+            }
+        return None
+
+    def _chain_lock(self, node_id: str | None, now: Any) -> dict[str, Any] | None:
+        """Lock of a node or of any folder above it ("hide" wins over "lock")."""
+        found: dict[str, Any] | None = None
+        seen: set[str] = set()
+        while node_id and node_id not in seen:
+            seen.add(node_id)
+            node = self._node(node_id)
+            if node is None:
+                break
+            info = self._lock_info(node.get("schedule"), now)
+            if info and (found is None or info["mode"] == "hide"):
+                found = {**info, "stop": info["stop"] or bool(found and found["stop"])}
+            node_id = node["parent"]
+        return found
+
+    def _ref_lock(self, ref: str, now: Any) -> dict[str, Any] | None:
+        if REF_SEP in ref:
+            folder_id, uri = ref.split(REF_SEP, 1)
+            folder = self._node(folder_id)
+            override = (folder or {}).get("overrides", {}).get(uri, {})
+            return self._lock_info(override.get("schedule"), now) or self._chain_lock(folder_id, now)
+        return self._chain_lock(ref, now)
+
+    def _all_schedules(self) -> list[dict[str, Any]]:
+        out = []
+        for node in self.config["nodes"]:
+            out.append(node.get("schedule") or {})
+            out.extend((o.get("schedule") or {}) for o in node.get("overrides", {}).values())
+        return out
+
+    @callback
+    def _schedule_boundary(self) -> None:
+        """Wake up exactly when a lock starts or ends: reload cards, maybe pause playback."""
+        if self._unsub_boundary:
+            self._unsub_boundary()
+            self._unsub_boundary = None
+        when = next_boundary(self._all_schedules(), dt_util.now())
+        if when is not None:
+            self._unsub_boundary = async_track_point_in_time(
+                self.hass, self._on_boundary, when + timedelta(seconds=1)
+            )
+
+    @callback
+    def _on_boundary(self, _now: Any) -> None:
+        self._unsub_boundary = None
+        now = dt_util.now()
+        self._notify("schedule")
+        for entity_id, (ref, _ts) in list(self._last_play.items()):
+            lock = self._ref_lock(ref, now)
+            state = self.hass.states.get(entity_id)
+            if lock and lock["stop"] and state is not None and state.state == "playing":
+                _LOGGER.info("Pausing %s: %s is locked now", entity_id, ref)
+                self.hass.async_create_task(
+                    self.hass.services.async_call(
+                        "media_player", "media_pause", {"entity_id": entity_id}
+                    )
+                )
+        self._schedule_boundary()
+
     async def browse(
         self, folder_id: str | None, refresh_token_id: str | None
     ) -> dict[str, Any]:
@@ -527,31 +646,47 @@ class Manager:
         folder = self._node(folder_id) if folder_id else None
         if folder_id and (folder is None or folder["type"] != NODE_FOLDER):
             raise HomeAssistantError("Ordner nicht gefunden")
+        now = dt_util.now()
+        folder_lock = self._chain_lock(folder_id, now) if folder_id else None
+        if folder_lock:
+            # the folder became unavailable while it was open: the card closes it
+            return {"folder": {"id": folder_id}, "items": [], "locked": folder_lock}
 
         if folder and folder["source"]["type"] != SOURCE_MANUAL:
             excluded = set(folder["excluded"])
+            overrides = folder.get("overrides", {})
             for child in await self.list_source(folder["source"]):
                 if child["uri"] in excluded:
+                    continue
+                override = overrides.get(child["uri"], {})
+                lock = self._lock_info(override.get("schedule"), now)
+                if lock and lock["mode"] == "hide":
                     continue
                 items.append(
                     {
                         "id": f"{folder_id}{REF_SEP}{child['uri']}",
                         "kind": NODE_MEDIA,
-                        "name": child["name"],
+                        "name": override.get("name") or child["name"],
                         "artist": child["artist"],
                         "uri": child["uri"],
-                        "image": self.image_url(child["image"], refresh_token_id),
+                        "image": self.image_url(
+                            override.get("image") or child["image"], refresh_token_id
+                        ),
+                        "locked": lock and {"symbol": lock["symbol"]},
                     }
                 )
         else:
-            nodes = sorted(
-                (
-                    n
-                    for n in self.config["nodes"]
-                    if n["parent"] == folder_id and not n["hidden"]
-                ),
-                key=lambda n: n["order"],
-            )
+            nodes = []
+            locks: dict[str, Any] = {}
+            for n in sorted(
+                (x for x in self.config["nodes"] if x["parent"] == folder_id and not x["hidden"]),
+                key=lambda x: x["order"],
+            ):
+                lock = self._lock_info(n.get("schedule"), now)
+                if lock and lock["mode"] == "hide":
+                    continue
+                locks[n["id"]] = lock
+                nodes.append(n)
 
             async def tile(node: dict[str, Any]) -> dict[str, Any]:
                 image = node["image"] or None
@@ -580,6 +715,7 @@ class Manager:
                     "stack": [
                         u for u in (self.image_url(x, refresh_token_id) for x in stack) if u
                     ],
+                    "locked": locks.get(node["id"]) and {"symbol": locks[node["id"]]["symbol"]},
                 }
 
             items = list(await asyncio.gather(*(tile(n) for n in nodes)))
@@ -597,9 +733,12 @@ class Manager:
         try:
             if folder["source"]["type"] != SOURCE_MANUAL:
                 excluded = set(folder["excluded"])
+                overrides = folder.get("overrides", {})
                 for child in await self.list_source(folder["source"]):
-                    if child["uri"] not in excluded and child["image"]:
-                        images.append(child["image"])
+                    override = overrides.get(child["uri"], {})
+                    image = override.get("image") or child["image"]
+                    if child["uri"] not in excluded and image:
+                        images.append(image)
                     if len(images) >= limit:
                         break
                 return images
@@ -631,6 +770,8 @@ class Manager:
         return images
 
     def _resolve_ref(self, ref: str) -> tuple[str, bool]:
+        if self._ref_lock(ref, dt_util.now()):
+            raise HomeAssistantError("Dieser Inhalt ist gerade nicht verfügbar")
         if REF_SEP in ref:
             folder_id, uri = ref.split(REF_SEP, 1)
             folder = self._node(folder_id)

@@ -34,3 +34,4 @@ jobs:
           python-version: "3.13"
       - run: pip install voluptuous aiohttp
       - run: python scripts/check_import.py custom_components
+      - run: python tests/test_schedule.py
