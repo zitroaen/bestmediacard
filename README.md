@@ -17,6 +17,7 @@ Ein kinderfreundlicher Player für Home Assistant: Hörbücher, Hörspiele und L
 - **Kapitel:** Leiste mit einem Segment pro Kapitel samt Fortschritt und „3/9“ am Cover, Tipp springt dorthin. Optional zusätzlich eine Liste mit Kapitelnamen.
 - **Cover-Großansicht:** Tipp auf das Cover in der Player-Leiste zeigt es bildschirmfüllend
 - **Titel und Künstler** unter den Kacheln und im Player, jeweils einzeln einschaltbar
+- **Dark Mode:** folgt automatisch dem Hell-/Dunkelmodus des Betriebssystems
 - **Responsiv:** sieht auf Handy, iPad und Desktop ordentlich aus
 - **Eltern-Ansicht** in der Seitenleiste („Kinder-Player“, nur für Admins) für Ordner und Inhalte, mit Suche über Music Assistant
 
@@ -68,6 +69,7 @@ volume_step: 5                # Prozent pro Tipp
 tap_guard_ms: 700             # Schutz gegen Mehrfach-Tippen
 idle_timeout: 120             # Sekunden bis zurück zur Startseite (0 = nie)
 layout: full                  # full | kiosk (ohne HA-Kopfzeile) | auto
+theme: auto                   # auto (folgt dem Betriebssystem) | light | dark | ha
 show_player_names: true       # Namen im Player-Schalter
 show_names: false             # Titel unter den Kacheln
 show_tile_artist: false       # Künstler unter den Kacheln

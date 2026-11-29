@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.12.0] - 2026-11-29
+
+### Neu
+- **Dark Mode:** Die Karte hat eine eigene helle und dunkle Farbpalette und folgt standardmäßig automatisch dem Hell-/Dunkelmodus des Betriebssystems (z. B. iPadOS „Automatisch“). Das gilt auch für Ordner-Fenster, Cover-Großansicht, Kapitel und Animationen.
+- `theme`: `auto` (Standard, folgt dem Betriebssystem), `light`, `dark` oder `ha` (Farben des Home-Assistant-Designs wie bisher). Einstellbar im Karten-Editor unter *Anzeige → Farbschema*.
+
 ## [0.11.0] - 2026-11-29
 
 ### Neu
