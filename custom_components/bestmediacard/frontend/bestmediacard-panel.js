@@ -346,9 +346,13 @@ class BestMediaCardPanel extends HTMLElement {
       </div>
       <div class="panel">
         <h2>Aktualisierung</h2>
-        <label>Spotify-Playlists, Künstler und Alben neu abrufen alle … Minuten (0 = nie)</label>
+        <label>Playlists auf Änderungen prüfen alle … Sekunden (0 = nie, mindestens 30)</label>
+        <input type="number" min="0" max="3600" step="10" data-set="playlist_refresh_seconds" value="${s.playlist_refresh_seconds ?? 60}">
+        <label>Künstler und Alben neu abrufen alle … Minuten (0 = nie)</label>
         <input type="number" min="0" max="1440" step="5" data-set="refresh_minutes" value="${s.refresh_minutes ?? 30}">
-        <p class="hint">Karten aktualisieren sich automatisch, sobald du speicherst oder sich der Inhalt einer Quelle geändert hat.</p>
+        <p class="hint">Außerdem: Wird eine Playlist in Music Assistant aktualisiert, übernimmt die Karte das sofort.
+        Beim Öffnen eines Ordners wird im Hintergrund nachgesehen, ob es Neues gibt. Karten aktualisieren sich
+        automatisch, sobald du speicherst oder sich der Inhalt einer Quelle geändert hat.</p>
         <button data-act="refresh">Jetzt neu abrufen</button>
       </div>
       <div class="panel">

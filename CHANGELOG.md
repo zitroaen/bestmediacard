@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.13.0] - 2026-12-05
+
+### Geändert
+- **Neue Lieder in Playlists erscheinen in unter einer Minute:**
+  - Playlists werden jede Minute auf Änderungen geprüft (`playlist_refresh_seconds`, Standard 60, mindestens 30). Künstler und Alben bleiben bei 30 Minuten.
+  - Wird eine Playlist in Music Assistant aktualisiert, übernimmt die Integration das sofort über die Ereignisse von Music Assistant.
+  - Beim Öffnen eines Ordners wird die bekannte Liste sofort gezeigt und im Hintergrund geprüft, ob es Neues gibt („stale-while-revalidate“). Änderungen erscheinen dann ohne erneutes Tippen.
+  - Die Karte lädt neu, wenn das iPad aufwacht oder die App wieder in den Vordergrund kommt.
+- Änderungen an Namen und Covern innerhalb einer Quelle werden jetzt ebenfalls erkannt, nicht nur neue oder entfernte Einträge
+
+### Behoben
+- Der Zwischenspeicher der Integration lieferte eine Playlist bis zum nächsten 30-Minuten-Abruf unverändert aus, selbst wenn sie in Music Assistant bereits aktualisiert war
+
 ## [0.12.0] - 2026-11-29
 
 ### Neu

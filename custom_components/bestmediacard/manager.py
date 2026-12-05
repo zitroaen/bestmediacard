@@ -168,6 +168,10 @@ NODE_SCHEMA = vol.Schema(
 SETTINGS_SCHEMA = vol.Schema(
     {
         vol.Optional("default_resume", default=False): bool,
+        # playlists change often: poll them every N seconds (0 = off)
+        vol.Optional("playlist_refresh_seconds", default=60): vol.All(
+            vol.Coerce(int), vol.Any(0, vol.Range(min=30, max=3600))
+        ),
         vol.Optional("refresh_minutes", default=30): vol.All(
             vol.Coerce(int), vol.Range(min=0, max=1440)
         ),
@@ -238,6 +242,9 @@ class Manager:
         self._unsub_state = None
         self._unsub_interval = None
         self._unsub_refresh = None
+        self._unsub_refresh_pl = None
+        self._unsub_mass_events = None
+        self._bg_refresh: set[str] = set()
         self._unsub_boundary = None
         self._listeners: set[Callable[[dict[str, Any]], None]] = set()
         self._refreshing = False
@@ -274,9 +281,14 @@ class Manager:
         if self._unsub_interval:
             self._unsub_interval()
             self._unsub_interval = None
-        if self._unsub_refresh:
-            self._unsub_refresh()
-            self._unsub_refresh = None
+        for attr in ("_unsub_refresh", "_unsub_refresh_pl", "_unsub_mass_events"):
+            unsub = getattr(self, attr)
+            if unsub:
+                try:
+                    unsub()
+                except Exception:  # noqa: BLE001
+                    pass
+                setattr(self, attr, None)
         if self._unsub_boundary:
             self._unsub_boundary()
             self._unsub_boundary = None
@@ -321,48 +333,140 @@ class Manager:
 
     @callback
     def _schedule_refresh(self) -> None:
-        if self._unsub_refresh:
-            self._unsub_refresh()
-            self._unsub_refresh = None
+        """Poll providers: playlists every N seconds, artists/albums every M minutes."""
+        for attr in ("_unsub_refresh", "_unsub_refresh_pl"):
+            unsub = getattr(self, attr)
+            if unsub:
+                unsub()
+                setattr(self, attr, None)
         minutes = int(self.settings.get("refresh_minutes") or 0)
         if minutes > 0:
             self._unsub_refresh = async_track_time_interval(
-                self.hass, self._on_refresh, timedelta(minutes=minutes)
+                self.hass,
+                lambda _now: self._refresh_bg(None),
+                timedelta(minutes=minutes),
             )
+        seconds = int(self.settings.get("playlist_refresh_seconds") or 0)
+        if seconds > 0:
+            self._unsub_refresh_pl = async_track_time_interval(
+                self.hass,
+                lambda _now: self._refresh_bg({SOURCE_PLAYLIST}),
+                timedelta(seconds=seconds),
+            )
+        self._subscribe_mass_events()
 
     @callback
-    def _on_refresh(self, _now: Any) -> None:
+    def _refresh_bg(self, types: set[str] | None) -> None:
         self.hass.async_create_background_task(
-            self.async_refresh_sources(), f"{__name__}.refresh"
+            self.async_refresh_sources(types), f"{__name__}.refresh"
         )
 
-    async def async_refresh_sources(self) -> int:
-        """Re-read all dynamic folders from the providers; notify cards on changes."""
-        if self._refreshing:
+    @callback
+    def _subscribe_mass_events(self) -> None:
+        """Music Assistant tells us when a playlist/album/artist was updated there."""
+        try:
+            from music_assistant_models.enums import EventType  # noqa: PLC0415
+
+            mass = self.get_mass()
+            if self._unsub_mass_events and getattr(self, "_mass_ref", None) is mass:
+                return
+            if self._unsub_mass_events:
+                try:
+                    self._unsub_mass_events()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._mass_ref = mass
+            self._unsub_mass_events = mass.subscribe(
+                self._on_mass_event,
+                (EventType.MEDIA_ITEM_UPDATED, EventType.MEDIA_ITEM_ADDED),
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("No Music Assistant event subscription (yet): %s", err)
+
+    def _on_mass_event(self, event: Any) -> None:
+        """Refresh every automatic folder whose source matches the updated item."""
+        data = getattr(event, "data", None)
+        ids = {str(getattr(event, "object_id", "") or "")}
+        for attr in ("uri", "item_id"):
+            if getattr(data, attr, None):
+                ids.add(str(getattr(data, attr)))
+        for mapping in getattr(data, "provider_mappings", None) or []:
+            if getattr(mapping, "item_id", None):
+                ids.add(str(mapping.item_id))
+        ids.discard("")
+        matches = []
+        for node in self.config["nodes"]:
+            if node["type"] != NODE_FOLDER or node["source"]["type"] == SOURCE_MANUAL:
+                continue
+            uri = normalize_uri(node["source"]["uri"])
+            source_id = uri.rstrip("/").rsplit("/", 1)[-1]
+            if uri in ids or source_id in ids or any(source_id in i for i in ids):
+                matches.append(node["id"])
+        if matches:
+            _LOGGER.debug("Music Assistant updated %s, refreshing %s", ids, matches)
+            self.hass.loop.call_soon_threadsafe(
+                lambda: self.hass.async_create_background_task(
+                    self.async_refresh_sources(None, set(matches)), f"{__name__}.mass_event"
+                )
+            )
+
+    async def async_refresh_sources(
+        self, types: set[str] | None = None, node_ids: set[str] | None = None
+    ) -> int:
+        """Re-read dynamic folders from the providers; notify cards on changes."""
+        if self._refreshing and node_ids is None:
             return 0
+        self._subscribe_mass_events()  # (re)connect if Music Assistant was not ready before
         self._refreshing = True
         changed = 0
         try:
-            # covers/names of single items may have changed too
-            for key in [k for k in self._cache if k.startswith("item:")]:
-                self._cache.pop(key, None)
-            for node in self.config["nodes"]:
+            if types is None and node_ids is None:
+                # covers/names of single items may have changed too
+                for key in [k for k in self._cache if k.startswith("item:")]:
+                    self._cache.pop(key, None)
+            for node in list(self.config["nodes"]):
                 if node["type"] != NODE_FOLDER or node["source"]["type"] == SOURCE_MANUAL:
                     continue
-                key = self._source_key(node["source"])
-                old = self._cache.get(key, (0, None))[1]
-                try:
-                    new = await self.list_source(node["source"], force=True)
-                except HomeAssistantError as err:
-                    _LOGGER.warning("Refresh of %s failed: %s", node["name"] or node["id"], err)
+                if types is not None and node["source"]["type"] not in types:
                     continue
-                if old is None or [c["uri"] for c in old] != [c["uri"] for c in new]:
+                if node_ids is not None and node["id"] not in node_ids:
+                    continue
+                if await self._refresh_source(node["source"]):
                     changed += 1
         finally:
             self._refreshing = False
         if changed:
             self._notify("content")
         return changed
+
+    async def _refresh_source(self, source: dict[str, Any]) -> bool:
+        """Fetch one source again; True if its content changed."""
+        key = self._source_key(source)
+        old = self._cache.get(key, (0, None))[1]
+        try:
+            new = await self.list_source(source, force=True)
+        except HomeAssistantError as err:
+            _LOGGER.warning("Refresh of %s failed: %s", source.get("uri"), err)
+            return False
+        sig = lambda rows: [(c["uri"], c["name"], c["image"]) for c in rows or []]  # noqa: E731
+        return old is None or sig(old) != sig(new)
+
+    @callback
+    def _revalidate(self, source: dict[str, Any]) -> None:
+        """Stale-while-revalidate: refresh a source in the background when a card opens it."""
+        key = self._source_key(source)
+        if key in self._bg_refresh:
+            return
+        self._bg_refresh.add(key)
+
+        async def run() -> None:
+            try:
+                if await self._refresh_source(source):
+                    self._notify("content")
+            finally:
+                self._bg_refresh.discard(key)
+
+        self.hass.async_create_background_task(run(), f"{__name__}.revalidate")
 
     def _save_resume(self) -> None:
         self._resume_store.async_delay_save(lambda: self.resume, 10)
@@ -507,10 +611,11 @@ class Manager:
         key = self._source_key(source)
         if not force:
             hit = self._cache.get(key)
-            # fresh, or stale but still usable (the periodic refresh keeps it current)
-            if hit is not None and (
-                time.monotonic() - hit[0] < CACHE_SECONDS or self.settings.get("refresh_minutes")
-            ):
+            if hit is not None:
+                age = time.monotonic() - hit[0]
+                # answer immediately; if older than 30 s look for changes in the background
+                if age > 30 and not self._refreshing:
+                    self._revalidate(source)
                 return hit[1]
 
         mass = self.get_mass()

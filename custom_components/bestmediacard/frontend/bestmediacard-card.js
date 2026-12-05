@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.12.0";
+const CARD_VERSION = "0.13.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -1079,11 +1079,22 @@ class BestMediaCard extends HTMLElement {
 
   connectedCallback() {
     if (this._hass && !this._unsubEvents) this._subscribe();
+    // iPad woke up / app came back to the foreground: fetch fresh content
+    if (!this._onVisible) {
+      this._onVisible = () => {
+        if (document.visibilityState === "visible" && this._hass && this._$(".grid")) this._reloadAll();
+      };
+      document.addEventListener("visibilitychange", this._onVisible);
+    }
     clearInterval(this._tick);
     this._tick = setInterval(() => this._renderChapbar(), 1000);
   }
 
   disconnectedCallback() {
+    if (this._onVisible) {
+      document.removeEventListener("visibilitychange", this._onVisible);
+      this._onVisible = null;
+    }
     clearTimeout(this._idle);
     clearInterval(this._tick);
     if (this._unsubEvents) {
