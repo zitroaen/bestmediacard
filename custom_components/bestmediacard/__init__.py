@@ -33,7 +33,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data.setdefault(DOMAIN, {})
     frontend_dir = Path(__file__).parent / "frontend"
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(STATIC_URL, str(frontend_dir), cache_headers=False)]
+        [StaticPathConfig(STATIC_URL, str(frontend_dir), cache_headers=True)]
     )
     frontend.add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
     hass.http.register_view(ImageProxyView())

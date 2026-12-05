@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.14.0";
+const CARD_VERSION = "0.15.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -373,7 +373,29 @@ class BestMediaCard extends HTMLElement {
       this._load(null);
       this._subscribe();
     }
+    // Home Assistant hands every card every state change in the house: only work when one
+    // of our players changed (state objects are replaced on change, so identity is enough).
+    const players = this._players;
+    let changed = first || players.length !== (this._seen ? this._seen.length : -1);
+    const seen = players.map((p) => hass.states[p.entity]);
+    if (!changed) changed = seen.some((st, i) => st !== this._seen[i]);
+    this._seen = seen;
+    if (!changed) return;
     this._updatePlayer();
+    this._syncTick();
+  }
+
+  /** The chapter progress only needs a timer while something plays and the card is visible. */
+  _syncTick() {
+    const st = this._speaker && this._hass ? this._hass.states[this._speaker] : null;
+    const want =
+      this.isConnected && document.visibilityState === "visible" && st && st.state === "playing" &&
+      this._opt("show_chapter_bar");
+    if (want && !this._tick) this._tick = setInterval(() => this._renderChapbar(), 1000);
+    if (!want && this._tick) {
+      clearInterval(this._tick);
+      this._tick = null;
+    }
   }
 
   /* ---------------------------------------------------------------- DOM */
@@ -475,6 +497,7 @@ class BestMediaCard extends HTMLElement {
       this._renderGrid();
       this._renderSheet();
       this._updatePlayer(true);
+      this._syncTick();
     } catch (err) {
       console.error("bestmediacard browse", err);
       this._shake(this._$(folderId ? ".sheet" : ".grid.main"));
@@ -525,7 +548,7 @@ class BestMediaCard extends HTMLElement {
     return items
       .map((it) => {
         const img = it.kind === "folder" ? this._pile(it) : it.image
-          ? `<img src="${esc(it.image)}" loading="lazy" draggable="false" alt="">`
+          ? `<img src="${esc(it.image)}" loading="lazy" decoding="async" draggable="false" alt="">`
           : icon(P.music);
         const name = showName && it.name ? `<div class="name">${esc(it.name)}</div>` : "";
         const artist = showArtist && it.artist ? `<div class="artist">${esc(it.artist)}</div>` : "";
@@ -554,7 +577,7 @@ class BestMediaCard extends HTMLElement {
     const rnd = (n) => ((h >>> (n * 5)) % 100) / 100; // stable per folder
     const card = (url, cls, r, x, y) =>
       `<div class="pile ${cls}" style="--r:${r.toFixed(1)}deg;--x:${x.toFixed(1)}%;--y:${y.toFixed(1)}%">${
-        url ? `<img src="${esc(url)}" loading="lazy" draggable="false" alt="">` : icon(cls === "top" ? P.folder : P.music)
+        url ? `<img src="${esc(url)}" loading="lazy" decoding="async" draggable="false" alt="">` : icon(cls === "top" ? P.folder : P.music)
       }</div>`;
     return (
       card(back[1], "b2", -13 - rnd(1) * 5, -8 - rnd(2) * 3, 4) +
@@ -699,9 +722,17 @@ class BestMediaCard extends HTMLElement {
     if (!this._$(".zoom").classList.contains("hidden")) this._renderZoom();
 
     // chapters: refetch the queue whenever the track changes
-    const chapKey = `${this._speaker}|${a.media_content_id || ""}|${a.media_title || ""}|${a.media_album_name || ""}`;
-    if (this._chapKey !== chapKey) {
+    // Fetch the chapter list only when the album/playlist changes or the current title is not
+    // in the list we already have, not on every track change.
+    const chapKey = `${this._speaker}|${a.media_album_name || ""}|${a.media_playlist || ""}`;
+    const known =
+      this._chap && this._chap.speaker === this._speaker && a.media_title &&
+      this._chap.items.some((c) => c.name === a.media_title);
+    const wantChapters = this._opt("show_chapter_bar") || this._opt("show_chapters");
+    if (wantChapters && !["off", "unavailable", "idle"].includes(st.state) &&
+        (this._chapKey !== chapKey || (!known && this._chapTitle !== a.media_title))) {
       this._chapKey = chapKey;
+      this._chapTitle = a.media_title;
       clearTimeout(this._chapTimer);
       this._chapTimer = setTimeout(() => this._fetchChapters(), 400);
     }
@@ -802,6 +833,7 @@ class BestMediaCard extends HTMLElement {
         }
         this._renderSpeakers();
         this._updatePlayer(true);
+        this._syncTick();
         break;
       }
       case "play":
@@ -1082,15 +1114,21 @@ class BestMediaCard extends HTMLElement {
     // iPad woke up / app came back to the foreground: fetch fresh content
     if (!this._onVisible) {
       this._onVisible = () => {
-        if (document.visibilityState === "visible" && this._hass && this._$(".grid")) this._reloadAll();
+        if (document.visibilityState === "hidden") {
+          this._hiddenAt = Date.now();
+        } else if (this._hass && this._$(".grid") && Date.now() - (this._hiddenAt || 0) > 30000) {
+          this._reloadAll(); // was away for a while (iPad asleep): fetch fresh content
+        }
+        this._syncTick();
       };
       document.addEventListener("visibilitychange", this._onVisible);
     }
-    clearInterval(this._tick);
-    this._tick = setInterval(() => this._renderChapbar(), 1000);
+    this._syncTick();
   }
 
   disconnectedCallback() {
+    clearInterval(this._tick);
+    this._tick = null;
     if (this._onVisible) {
       document.removeEventListener("visibilitychange", this._onVisible);
       this._onVisible = null;

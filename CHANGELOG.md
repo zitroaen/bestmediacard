@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.15.0] - 2026-12-05
+
+### Performance
+- **Cover werden nicht mehr ständig neu geladen:** Bild-Adressen wurden bei jedem Laden neu signiert und änderten sich deshalb jedes Mal. Dadurch lud jedes Gerät bei jedem Öffnen eines Ordners alle Cover erneut über Home Assistant. Die Adressen bleiben jetzt mehrere Tage gleich und werden mit langem Browser-Cache ausgeliefert (7 Tage, `immutable`).
+- **Bild-Proxy:** Gleichzeitige Anfragen für dasselbe Cover lösen nur noch einen Abruf bei Music Assistant aus. Der Zwischenspeicher in Home Assistant ist nach Größe begrenzt (24 MB) statt nach Anzahl.
+- **Weniger Anfragen an Music Assistant:**
+  - Aufgelöste Einträge werden 12 Stunden statt 10 Minuten gemerkt.
+  - Speichern in der Eltern-Ansicht verwirft die Zwischenspeicher nicht mehr.
+  - Bei leerem Speicher laufen höchstens 4 Anfragen gleichzeitig.
+- **Music-Assistant-Ereignisse:** Unpassende Ereignisse (z. B. Tausende bei einer Bibliotheks-Synchronisierung) werden sofort verworfen. Mehrere Meldungen zur selben Playlist lösen nur einen Abruf aus.
+- **Weniger Schreibzugriffe:** Fortsetzen-Positionen werden höchstens einmal pro Minute und nur bei echter Änderung (≥ 10 s) gespeichert, bei Pause sofort.
+- **Keine Leerlauf-Timer:** Die Positionsverfolgung läuft nur, solange ein Hörbuch mit Fortsetzen spielt.
+- **Karte:**
+  - Reagiert nur noch auf Statusänderungen der eigenen Player statt auf jede Änderung im Haus (gemessen 6,5 → 1,3 µs pro Änderung).
+  - Die Kapitel-Leiste tickt nur noch während der Wiedergabe und solange die Seite sichtbar ist.
+  - Die Kapitel-Liste wird nur noch beim Wechsel des Albums bzw. der Playlist geladen statt bei jedem Titel (gemessen: 9 → 1 Anfrage pro Album).
+  - Bilder werden asynchron dekodiert.
+  - Beim Aufwecken wird nur neu geladen, wenn die Seite länger als 30 s verborgen war.
+- Karten- und Panel-Dateien werden mit langem Browser-Cache ausgeliefert (die Adresse enthält die Version).
+- Neue Tests für Bild-Proxy und stabile Bild-Adressen in der Pipeline
+
 ## [0.14.0] - 2026-12-05
 
 ### Geändert

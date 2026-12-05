@@ -32,7 +32,6 @@ from homeassistant.util import dt as dt_util
 
 from .schedule import MODES, SYMBOLS, is_locked, next_boundary, parse_time
 from .const import (
-    CACHE_SECONDS,
     DEFAULT_SETTINGS,
     IMAGE_URL,
     MA_DOMAIN,
@@ -59,6 +58,9 @@ except ImportError:  # pragma: no cover
     QUEUE_REPLACE = "replace"
 
 _LOGGER = logging.getLogger(__name__)
+
+# names/covers of single items rarely change; "refresh now" in the panel clears this cache
+ITEM_CACHE_SECONDS = 12 * 3600
 
 _SPOTIFY_TYPES = {"track", "album", "playlist", "artist", "show", "episode", "audiobook", "chapter"}
 
@@ -239,6 +241,10 @@ class Manager:
         self._play_locks: dict[str, asyncio.Lock] = {}
         self._last_play: dict[str, tuple[str, float]] = {}
         self._cache: dict[str, tuple[float, Any]] = {}
+        self._signed: dict[tuple[str, str | None], tuple[str, float]] = {}
+        self._mass_sem = asyncio.Semaphore(4)  # be gentle with Music Assistant on cold caches
+        self._event_nodes: set[str] = set()
+        self._event_timer: Any = None
         self.images: dict[str, str] = {}
         self._unsub_state = None
         self._unsub_interval = None
@@ -274,10 +280,7 @@ class Manager:
 
     @callback
     def async_start(self) -> None:
-        """Start tracking players."""
-        self._unsub_interval = async_track_time_interval(
-            self.hass, self._on_interval, timedelta(seconds=15)
-        )
+        """Start background work (only what is configured)."""
         self._schedule_refresh()
         self._schedule_boundary()
 
@@ -301,6 +304,9 @@ class Manager:
         if self._unsub_boundary:
             self._unsub_boundary()
             self._unsub_boundary = None
+        if self._event_timer is not None:
+            self._event_timer.cancel()
+            self._event_timer = None
         self._resume_store.async_delay_save(lambda: self.resume, 0)
 
     async def async_save_config(self, config: dict[str, Any]) -> dict[str, Any]:
@@ -314,7 +320,7 @@ class Manager:
             if node["parent"] is not None and node["parent"] not in ids:
                 node["parent"] = None
         self.config = new
-        self._cache.clear()
+        # caches stay valid: they are keyed by source uri/type/sort, not by folder
         await self._store.async_save(self.config)
         self._schedule_refresh()
         self._schedule_boundary()
@@ -394,7 +400,16 @@ class Manager:
 
     def _on_mass_event(self, event: Any) -> None:
         """Refresh every automatic folder whose source matches the updated item."""
+        # Music Assistant sends many of these (e.g. during a library sync): leave fast
         data = getattr(event, "data", None)
+        media_type = str(_val(getattr(data, "media_type", "")) or "")
+        if media_type and media_type not in ("playlist", "album", "artist"):
+            return
+        if not any(
+            n["type"] == NODE_FOLDER and n["source"]["type"] != SOURCE_MANUAL
+            for n in self.config["nodes"]
+        ):
+            return
         ids = {str(getattr(event, "object_id", "") or "")}
         for attr in ("uri", "item_id"):
             if getattr(data, attr, None):
@@ -413,10 +428,18 @@ class Manager:
                 matches.append(node["id"])
         if matches:
             _LOGGER.debug("Music Assistant updated %s, refreshing %s", ids, matches)
-            self.hass.loop.call_soon_threadsafe(
-                lambda: self.hass.async_create_background_task(
-                    self.async_refresh_sources(None, set(matches)), f"{__name__}.mass_event"
-                )
+            self._event_nodes.update(matches)
+            # several events for the same playlist arrive in a burst: refresh once
+            if self._event_timer is None:
+                self._event_timer = self.hass.loop.call_later(2, self._flush_mass_events)
+
+    @callback
+    def _flush_mass_events(self) -> None:
+        self._event_timer = None
+        nodes, self._event_nodes = self._event_nodes, set()
+        if nodes:
+            self.hass.async_create_background_task(
+                self.async_refresh_sources(None, nodes), f"{__name__}.mass_event"
             )
 
     async def async_refresh_sources(
@@ -433,6 +456,8 @@ class Manager:
                 # covers/names of single items may have changed too
                 for key in [k for k in self._cache if k.startswith("item:")]:
                     self._cache.pop(key, None)
+                # forget image URLs nobody uses any more
+                self._signed = {k: v for k, v in self._signed.items() if v[1] > time.monotonic()}
             for node in list(self.config["nodes"]):
                 if node["type"] != NODE_FOLDER or node["source"]["type"] == SOURCE_MANUAL:
                     continue
@@ -477,8 +502,9 @@ class Manager:
 
         self.hass.async_create_background_task(run(), f"{__name__}.revalidate")
 
-    def _save_resume(self) -> None:
-        self._resume_store.async_delay_save(lambda: self.resume, 10)
+    def _save_resume(self, now: bool = False) -> None:
+        # positions are kept in memory; the file is written at most once a minute
+        self._resume_store.async_delay_save(lambda: self.resume, 0 if now else 60)
 
     # ------------------------------------------------------------------ #
     # Helpers
@@ -527,16 +553,25 @@ class Manager:
             return url  # local HA path such as /local/...
         key = hashlib.sha1(url.encode()).hexdigest()[:20]
         self.images[key] = url
-        return async_sign_path(
+        # Re-use the signed URL for days: a new signature on every browse would change the
+        # URL each time and make the browser download every cover again.
+        now = time.monotonic()
+        cache_key = (key, refresh_token_id)
+        hit = self._signed.get(cache_key)
+        if hit and hit[1] > now:
+            return hit[0]
+        signed = async_sign_path(
             self.hass,
             f"{IMAGE_URL}/{key}",
-            timedelta(hours=24),
+            timedelta(days=7),
             refresh_token_id=refresh_token_id,
         )
+        self._signed[cache_key] = (signed, now + 6 * 86400)  # renew one day before expiry
+        return signed
 
     def _cached(self, key: str) -> Any:
         hit = self._cache.get(key)
-        if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+        if hit and time.monotonic() - hit[0] < ITEM_CACHE_SECONDS:
             return hit[1]
         return None
 
@@ -565,7 +600,8 @@ class Manager:
         error: Exception | None = None
         for candidate in candidates:
             try:
-                item = await mass.music.get_item_by_uri(candidate)
+                async with self._mass_sem:
+                    item = await mass.music.get_item_by_uri(candidate)
             except Exception as err:  # noqa: BLE001
                 error = error or err
                 continue
@@ -1116,6 +1152,7 @@ class Manager:
 
     @callback
     def _resubscribe(self) -> None:
+        """Listen to players / run the position timer only while resume sessions exist."""
         if self._unsub_state:
             self._unsub_state()
             self._unsub_state = None
@@ -1124,6 +1161,13 @@ class Manager:
             self._unsub_state = async_track_state_change_event(
                 self.hass, entity_ids, self._on_state
             )
+            if self._unsub_interval is None:
+                self._unsub_interval = async_track_time_interval(
+                    self.hass, self._on_interval, timedelta(seconds=30)
+                )
+        elif self._unsub_interval is not None:
+            self._unsub_interval()
+            self._unsub_interval = None
 
     @callback
     def _on_state(self, event: Event) -> None:
@@ -1139,6 +1183,7 @@ class Manager:
         self.resume.pop(session.key, None)
         self._sessions.pop(entity_id, None)
         self._save_resume()
+        self._resubscribe()
 
     @callback
     def _update_session(self, entity_id: str) -> None:
@@ -1166,6 +1211,8 @@ class Manager:
                 self._finish(entity_id, session)
             else:
                 self._sessions.pop(entity_id, None)
+                self._save_resume(now=True)
+                self._resubscribe()
             return
 
         index = queue.current_index
@@ -1182,13 +1229,19 @@ class Manager:
         session.last_index = index
         session.last_pos = position
         session.last_dur = float(getattr(current, "duration", 0) or 0)
+        previous = self.resume.get(session.key) or {}
+        if (
+            previous.get("track_uri") == cur_uri
+            and abs(int(previous.get("position", 0)) - int(position)) < 10
+        ):
+            return  # nothing worth remembering changed
         self.resume[session.key] = {
             "track_uri": cur_uri,
             "index": index,
             "position": int(position),
             "updated": int(time.time()),
         }
-        self._save_resume()
+        self._save_resume(now=state == "paused")
 
     # ------------------------------------------------------------------ #
     # Panel API
