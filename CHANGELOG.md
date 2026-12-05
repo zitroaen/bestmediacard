@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0] - 2026-12-05
+
+### Geändert
+- **Prüfen nur bei Bedarf:** Automatische Ordner werden nur noch beim Öffnen auf Änderungen geprüft. Die Karte zeigt sofort die bekannten Inhalte und ergänzt Neues im Hintergrund. Die Ordner-Stapel auf der Startseite lösen keine Abfragen mehr aus.
+- Regelmäßiges Abfragen ist jetzt optional und standardmäßig aus (`playlist_refresh_seconds` und `refresh_minutes` = 0). Bisherige Standardwerte (60 s / 30 min) werden einmalig auf „aus“ gesetzt, selbst gewählte Werte bleiben erhalten.
+- Unverändert: Aktualisierungen in Music Assistant und Speichern in der Eltern-Ansicht kommen sofort auf den Karten an.
+
 ## [0.13.0] - 2026-12-05
 
 ### Geändert

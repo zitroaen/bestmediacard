@@ -168,11 +168,12 @@ NODE_SCHEMA = vol.Schema(
 SETTINGS_SCHEMA = vol.Schema(
     {
         vol.Optional("default_resume", default=False): bool,
-        # playlists change often: poll them every N seconds (0 = off)
-        vol.Optional("playlist_refresh_seconds", default=60): vol.All(
+        vol.Optional("_v", default=2): vol.Coerce(int),
+        # optional polling; by default sources are only checked when a folder is opened
+        vol.Optional("playlist_refresh_seconds", default=0): vol.All(
             vol.Coerce(int), vol.Any(0, vol.Range(min=30, max=3600))
         ),
-        vol.Optional("refresh_minutes", default=30): vol.All(
+        vol.Optional("refresh_minutes", default=0): vol.All(
             vol.Coerce(int), vol.Range(min=0, max=1440)
         ),
     },
@@ -257,6 +258,14 @@ class Manager:
         """Load stored configuration and resume positions."""
         stored = await self._store.async_load()
         if stored:
+            # v0.14: polling became opt-in; old default values are switched off once
+            settings = stored.setdefault("settings", {})
+            if int(settings.get("_v", 0)) < 2:
+                if settings.get("refresh_minutes", 30) == 30:
+                    settings["refresh_minutes"] = 0
+                if settings.get("playlist_refresh_seconds", 60) == 60:
+                    settings["playlist_refresh_seconds"] = 0
+                settings["_v"] = 2
             try:
                 self.config = CONFIG_SCHEMA(stored)
             except vol.Invalid as err:
@@ -600,7 +609,7 @@ class Manager:
         )
 
     async def list_source(
-        self, source: dict[str, Any], force: bool = False
+        self, source: dict[str, Any], force: bool = False, revalidate: bool = False
     ) -> list[dict[str, Any]]:
         """List the children of a dynamic folder source."""
         stype = source.get("type", SOURCE_MANUAL)
@@ -612,9 +621,8 @@ class Manager:
         if not force:
             hit = self._cache.get(key)
             if hit is not None:
-                age = time.monotonic() - hit[0]
-                # answer immediately; if older than 30 s look for changes in the background
-                if age > 30 and not self._refreshing:
+                # answer immediately; when a folder is opened, look for changes in the background
+                if revalidate and time.monotonic() - hit[0] > 5 and not self._refreshing:
                     self._revalidate(source)
                 return hit[1]
 
@@ -760,7 +768,7 @@ class Manager:
         if folder and folder["source"]["type"] != SOURCE_MANUAL:
             excluded = set(folder["excluded"])
             overrides = folder.get("overrides", {})
-            for child in await self.list_source(folder["source"]):
+            for child in await self.list_source(folder["source"], revalidate=True):
                 if child["uri"] in excluded:
                     continue
                 override = overrides.get(child["uri"], {})
