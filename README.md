@@ -12,6 +12,7 @@ Ein kinderfreundlicher Player für Home Assistant: Hörbücher, Hörspiele und L
 - **Fortsetzen:** pro Ordner/Eintrag einstellbar (vererbt sich), z. B. Hörspiele an der letzten Stelle fortsetzen, Lieder immer von vorne
 - **Player-Schalter:** Das Kind wählt in einem Schiebeschalter zwischen den Playern, die in der Karte konfiguriert sind. Auf Wunsch zieht die laufende Musik mit in den neuen Raum.
 - **Lautstärke-Limit pro Player:** gilt nur für Bedienung über die Karte. Ist ein Player lauter eingestellt, wird er bei der nächsten Aktion auf der Karte (Start, Pause, Weiter, Lauter/Leiser) auf das Limit gesetzt. Was ihr in der Sonos-App oder am Gerät macht, bleibt unberührt.
+- **Sperre per Schalter:** Steuerung über die Karte vorübergehend für einzelne Räume oder komplett sperren, z. B. wenn Besuch da ist. Als Schalter-Entitäten in Home Assistant, also auch fürs Dashboard und für Automationen.
 - **Zeitsteuerung:** Ordner und einzelne Einträge (auch in automatischen Ordnern) zu festen Zeiten sperren: ausblenden oder ausgegraut mit Mond 🌙, Schloss 🔒 oder Sanduhr ⏳ anzeigen, optional die laufende Wiedergabe anhalten
 - **Ordner als Pop-up** mit Bilder-Pfad (Haus › Ordner › Unterordner) und großem Zurück-Pfeil, Tipp daneben schließt
 - **Kapitel:** Leiste mit einem Segment pro Kapitel samt Fortschritt und „3/9“ am Cover, Tipp springt dorthin. Optional zusätzlich eine Liste mit Kapitelnamen.
@@ -96,6 +97,53 @@ Am besten legst du ein eigenes Dashboard mit einer Ansicht vom Typ **Panel** an,
 - `switch_size`, `spacing`, `cover_size` und `button_size` verkleinern
 - `columns` für eine feste Spaltenzahl, `tile_size` für größere oder kleinere Kacheln
 
+## Sperre (z. B. wenn Besuch da ist)
+
+Die Integration legt unter dem Gerät **Kinder-Player** Schalter an:
+
+- `switch.kinder_player_sperre_alle_raume`: sperrt die Karte in allen Räumen
+- `switch.kinder_player_sperre_<raum>`: je einer pro Music-Assistant-Player, z. B. `switch.kinder_player_sperre_wohnzimmer`. Neue Player bekommen ihren Schalter automatisch.
+
+**An = gesperrt.** In einem gesperrten Raum kann das Kind über die Karte nichts mehr starten, pausieren, überspringen oder lauter/leiser stellen:
+
+- Im Player-Schalter trägt der Raum ein Schloss und lässt sich nicht mehr auswählen (er wackelt nur).
+- Ist der gerade gewählte Raum gesperrt, werden Kacheln und Player-Leiste ausgegraut und ein großes Schloss erscheint. Das Kind kann in einen freien Raum wechseln.
+- Musik zieht nie aus einem gesperrten Raum mit (`follow_music`) und auch nicht in einen hinein.
+- Was gerade läuft, läuft weiter. Die Sonos-App und andere Steuerungen bleiben unberührt.
+- Die Sperre wird auch auf dem Server durchgesetzt und bleibt über Neustarts erhalten.
+
+Beispiel „nur Kinderzimmer frei“ als Skript, das ihr aufs Dashboard legen könnt:
+
+```yaml
+script:
+  kinder_player_besuch:
+    alias: Kinder-Player – Besuch da
+    sequence:
+      - action: switch.turn_on
+        target:
+          entity_id:
+            - switch.kinder_player_sperre_wohnzimmer
+            - switch.kinder_player_sperre_kuche
+      - action: switch.turn_off
+        target:
+          entity_id: switch.kinder_player_sperre_kinderzimmer
+```
+
+Fürs Dashboard reichen Kacheln mit den Schaltern:
+
+```yaml
+type: grid
+cards:
+  - type: tile
+    entity: switch.kinder_player_sperre_alle_raume
+  - type: tile
+    entity: switch.kinder_player_sperre_wohnzimmer
+  - type: tile
+    entity: switch.kinder_player_sperre_kinderzimmer
+```
+
+Die Entitäts-IDs hängen von den Namen eurer Player ab. Ihr findet sie unter *Einstellungen → Geräte & Dienste → Best Media Card → Kinder-Player*. Schalter für Player, die ihr nicht braucht, könnt ihr dort deaktivieren.
+
 ## iPad als Kinder-Gerät einrichten
 
 1. In HA einen eigenen **Nicht-Admin-Benutzer** anlegen (z. B. „Kinder-iPad“). Die Karte funktioniert ohne Admin-Rechte, die Eltern-Ansicht nicht.
@@ -107,7 +155,7 @@ Am besten legst du ein eigenes Dashboard mit einer Ansicht vom Typ **Panel** an,
 ## Hinweise
 
 - Cover-Bilder werden über Home Assistant ausgeliefert (signierte URLs). Sie laden deshalb auch über HTTPS bzw. Nabu Casa ohne Mixed-Content-Probleme.
-- Konfiguration und Fortsetzen-Positionen liegen in `.storage/bestmediacard.*`.
+- Konfiguration, Fortsetzen-Positionen und Sperren liegen in `.storage/bestmediacard.*`.
 - Wenn das Kind über euer Spotify-Konto hört, landet das in euren Empfehlungen. Ein eigenes Konto im Family-Abo verhindert das.
 
 ## Versionen

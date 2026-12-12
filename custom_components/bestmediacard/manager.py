@@ -34,6 +34,7 @@ from .schedule import MODES, SYMBOLS, is_locked, next_boundary, parse_time
 from .const import (
     DEFAULT_SETTINGS,
     IMAGE_URL,
+    LOCKS_STORAGE_KEY,
     MA_DOMAIN,
     NODE_FOLDER,
     NODE_MEDIA,
@@ -234,6 +235,9 @@ class Manager:
         self.hass = hass
         self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._resume_store: Store = Store(hass, STORAGE_VERSION, RESUME_STORAGE_KEY)
+        self._locks_store: Store = Store(hass, STORAGE_VERSION, LOCKS_STORAGE_KEY)
+        # control lock ("Besuch da"): all = every room, players = entity registry id -> locked
+        self.locks: dict[str, Any] = {"all": False, "players": {}}
         self.config: dict[str, Any] = CONFIG_SCHEMA({})
         self.resume: dict[str, dict[str, Any]] = {}
         self._sessions: dict[str, Session] = {}
@@ -277,6 +281,14 @@ class Manager:
             except vol.Invalid as err:
                 _LOGGER.error("Stored configuration invalid, starting empty: %s", err)
         self.resume = (await self._resume_store.async_load()) or {}
+        stored_locks = await self._locks_store.async_load()
+        if isinstance(stored_locks, dict):
+            self.locks = {
+                "all": bool(stored_locks.get("all")),
+                "players": {
+                    str(k): bool(v) for k, v in (stored_locks.get("players") or {}).items() if v
+                },
+            }
 
     @callback
     def async_start(self) -> None:
@@ -505,6 +517,55 @@ class Manager:
     def _save_resume(self, now: bool = False) -> None:
         # positions are kept in memory; the file is written at most once a minute
         self._resume_store.async_delay_save(lambda: self.resume, 0 if now else 60)
+
+    # ------------------------------------------------------------------ #
+    # Control lock (switch entities): lock single rooms or everything
+    # ------------------------------------------------------------------ #
+
+    def lock_key(self, entity_id: str) -> str:
+        """Stable key for a player: entity registry id (survives renaming the entity id)."""
+        ent = er.async_get(self.hass).async_get(entity_id)
+        return ent.id if ent is not None else entity_id
+
+    def is_locked(self, entity_id: str) -> bool:
+        if self.locks["all"]:
+            return True
+        return bool(self.locks["players"].get(self.lock_key(entity_id)))
+
+    def locks_for(self, entity_ids: list[str]) -> dict[str, Any]:
+        """Lock state for the players of one card."""
+        return {
+            "all": bool(self.locks["all"]),
+            "players": {
+                eid: bool(self.locks["players"].get(self.lock_key(eid))) for eid in entity_ids
+            },
+        }
+
+    @callback
+    def async_set_lock(self, key: str | None, locked: bool) -> None:
+        """Lock/unlock one player (registry id) or, with key None, everything."""
+        if key is None:
+            if self.locks["all"] == locked:
+                return
+            self.locks["all"] = locked
+        else:
+            if bool(self.locks["players"].get(key)) == locked:
+                return
+            if locked:
+                self.locks["players"][key] = True
+            else:
+                self.locks["players"].pop(key, None)
+        self._locks_store.async_delay_save(lambda: self.locks, 0)
+        self._notify("locks")
+
+    def _check_unlocked(self, *entity_ids: str) -> None:
+        for entity_id in entity_ids:
+            if self.is_locked(entity_id):
+                state = self.hass.states.get(entity_id)
+                name = state.attributes.get("friendly_name") if state else None
+                raise HomeAssistantError(
+                    f"Die Steuerung für {name or entity_id} ist gerade gesperrt"
+                )
 
     # ------------------------------------------------------------------ #
     # Helpers
@@ -959,6 +1020,7 @@ class Manager:
 
     async def play(self, entity_id: str, ref: str, max_volume: float) -> None:
         """Play an item from the card (repeated taps on the same item are ignored)."""
+        self._check_unlocked(entity_id)
         last = self._last_play.get(entity_id)
         if last and last[0] == ref and time.monotonic() - last[1] < 8:
             return
@@ -1065,6 +1127,8 @@ class Manager:
         """Move the current queue from one player to another (music follows the child)."""
         if source == target:
             return False
+        # never pull music out of a locked room (or into one)
+        self._check_unlocked(source, target)
         source_queue = self.player_id(source)
         target_queue = self.player_id(target)
         state = self.hass.states.get(source)
@@ -1111,6 +1175,7 @@ class Manager:
 
     async def jump(self, entity_id: str, index: int, max_volume: float) -> None:
         """Jump to a chapter (queue index)."""
+        self._check_unlocked(entity_id)
         queue_id = self.player_id(entity_id)
         await self._clamp(entity_id, max_volume)
         try:
@@ -1120,6 +1185,7 @@ class Manager:
 
     async def control(self, entity_id: str, action: str, max_volume: float) -> None:
         """Transport controls from the card."""
+        self._check_unlocked(entity_id)
         self.player_id(entity_id)
         await self._clamp(entity_id, max_volume)
         service = {
@@ -1136,6 +1202,7 @@ class Manager:
         self, entity_id: str, direction: str, max_volume: float, step: float
     ) -> float:
         """Step the volume, never above the limit configured in the card."""
+        self._check_unlocked(entity_id)
         self.player_id(entity_id)
         limit = max_volume
         current = min(self._volume(entity_id), limit)

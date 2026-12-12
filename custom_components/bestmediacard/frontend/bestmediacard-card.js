@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.15.0";
+const CARD_VERSION = "0.16.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -23,6 +23,8 @@ const icon = (p) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const LS_KEY = "bestmediacard.speaker";
+// actions that would change the music: blocked while the lock switch for the room is on
+const LOCKED_ACTS = ["play", "open", "play_pause", "next", "previous", "jump", "chapters", "vol_up", "vol_down"];
 const DEFAULTS = {
   players: [],
   default_player: "",
@@ -125,6 +127,11 @@ const STYLE = `
   .seg button[aria-selected="true"] { background: var(--bmc-accent); color: var(--bmc-on-accent);
                 box-shadow: 0 2px 6px rgba(0,0,0,.18); }
   .seg button.off { opacity:.4; }
+  .seg button.locked { opacity:.5; }
+  .seg button.locked .face { filter: grayscale(1); }
+  .seg .lk { display:flex; }
+  .seg .lk svg { width: calc(var(--nav) * .32); height: calc(var(--nav) * .32); fill: currentColor; }
+  .seg button.nope { animation: nope .5s ease-in-out; }
   .seg .face { font-size: calc(var(--nav) * .42); line-height:1; --mdc-icon-size: calc(var(--nav) * .45); }
   img.face { width: calc(var(--nav) * .55); height: calc(var(--nav) * .55); border-radius:50%; object-fit:cover; }
   .seg.nolabel .label { display:none; }
@@ -211,6 +218,14 @@ const STYLE = `
   .sym-lock .lockbadge { background:#37474f; } .sym-lock .lockbadge svg { fill:#fff; }
   .sym-hourglass .lockbadge { background:#e65100; } .sym-hourglass .lockbadge svg { fill:#fff; }
   .tile.locked:active .cover { transform:none; }
+  /* lock switch on for the chosen room: tiles and player bar greyed out, big lock on top */
+  .veil { position:absolute; inset:0; z-index:4; display:flex; align-items:center; justify-content:center;
+          border-radius: var(--radius); background: color-mix(in srgb, var(--bmc-card) 55%, transparent); }
+  .veil.hidden { display:none; }
+  .veil .lockbadge { width:auto; height: min(60%, 34cqw, 220px); }
+  .veil.nope .lockbadge { animation: badge .5s ease-in-out; }
+  .wrap.locked .grid.main { filter: grayscale(1); opacity:.55; }
+  .wrap.locked .player { filter: grayscale(1); opacity:.5; }
   .tile.nope { animation: nope .5s ease-in-out; }
   @keyframes nope { 0%,100% { transform: rotate(0); } 20% { transform: rotate(-4deg); } 40% { transform: rotate(4deg); }
                     60% { transform: rotate(-3deg); } 80% { transform: rotate(2deg); } }
@@ -321,6 +336,7 @@ class BestMediaCard extends HTMLElement {
     this._lastTap = 0;
     this._active = null;
     this._idle = null;
+    this._locks = { all: false, players: {} }; // lock switches ("visitors here")
   }
 
   setConfig(config) {
@@ -330,6 +346,7 @@ class BestMediaCard extends HTMLElement {
       this._applyConfig();
       this._pickSpeaker();
       this._renderSpeakers();
+      this._fetchLocks();
       this._renderGrid();
       this._updatePlayer(true);
     }
@@ -371,6 +388,7 @@ class BestMediaCard extends HTMLElement {
     if (first) {
       this._build();
       this._load(null);
+      this._fetchLocks();
       this._subscribe();
     }
     // Home Assistant hands every card every state change in the house: only work when one
@@ -411,6 +429,9 @@ class BestMediaCard extends HTMLElement {
           </div>
           <div class="stage">
             <div class="grid main"></div>
+            <div class="veil sym-lock hidden" data-act="veil" aria-label="Gesperrt">
+              <span class="lockbadge">${icon(P.lock)}</span>
+            </div>
           </div>
             <div class="sheet-wrap hidden" data-act="close">
               <div class="sheet" data-act="noop">
@@ -494,6 +515,7 @@ class BestMediaCard extends HTMLElement {
       }
       this._pickSpeaker();
       this._renderSpeakers();
+      this._applyLock();
       this._renderGrid();
       this._renderSheet();
       this._updatePlayer(true);
@@ -528,14 +550,15 @@ class BestMediaCard extends HTMLElement {
       .map((p) => {
         const st = this._hass.states[p.entity];
         const off = !st || st.state === "unavailable";
+        const locked = this._isLocked(p.entity);
         const name = p.name || st?.attributes.friendly_name || p.entity;
         let face = "";
         if (p.image) face = `<img class="face" src="${esc(p.image)}" alt="">`;
         else if (p.emoji) face = `<span class="face">${esc(p.emoji)}</span>`;
         else if (p.icon) face = `<ha-icon class="face" icon="${esc(p.icon)}"></ha-icon>`;
-        return `<button role="tab" aria-selected="${p.entity === this._speaker}" class="${off ? "off" : ""}"
-                  data-act="speaker" data-id="${esc(p.entity)}" aria-label="${esc(name)}">
-                  ${face}<span class="label">${esc(name)}</span></button>`;
+        return `<button role="tab" aria-selected="${p.entity === this._speaker}" class="${off ? "off" : ""} ${locked ? "locked" : ""}"
+                  data-act="speaker" data-id="${esc(p.entity)}" aria-label="${esc(name)}${locked ? " (gesperrt)" : ""}">
+                  ${face}<span class="label">${esc(name)}</span>${locked ? `<span class="lk">${icon(P.lock)}</span>` : ""}</button>`;
       })
       .join("");
     this._$(".top").style.display = players.length > 1 ? "flex" : "none";
@@ -776,6 +799,12 @@ class BestMediaCard extends HTMLElement {
     if (now - this._lastTap < guard) return;
     this._lastTap = now;
 
+    // lock switch on for this room: nothing may change the music, tapping only wiggles the lock
+    if (LOCKED_ACTS.includes(act) && this._isLocked(this._speaker)) {
+      this._nope(this._$(".veil"));
+      return;
+    }
+
     switch (act) {
       case "zoom":
         this._renderZoom();
@@ -823,15 +852,22 @@ class BestMediaCard extends HTMLElement {
         this._leave(0);
         break;
       case "speaker": {
+        if (this._isLocked(el.dataset.id)) {
+          this._nope(el); // locked room cannot be chosen
+          break;
+        }
         const previous = this._speaker;
         this._speaker = el.dataset.id;
-        if (this._opt("follow_music") && previous && previous !== this._speaker) this._transfer(previous, this._speaker);
+        // music never moves out of a locked room (e.g. the visitors' music in the living room)
+        if (this._opt("follow_music") && previous && previous !== this._speaker && !this._isLocked(previous))
+          this._transfer(previous, this._speaker);
         try {
           window.localStorage.setItem(LS_KEY, this._speaker);
         } catch (e) {
           /* ignore */
         }
         this._renderSpeakers();
+        this._applyLock();
         this._updatePlayer(true);
         this._syncTick();
         break;
@@ -1073,6 +1109,45 @@ class BestMediaCard extends HTMLElement {
     }
   }
 
+  /* --------------------------------------------------------------- locks */
+
+  _isLocked(entity) {
+    if (!entity) return false;
+    return !!(this._locks.all || this._locks.players[entity]);
+  }
+
+  /** Lock state of our players (switches "Sperre …" of the integration). */
+  async _fetchLocks() {
+    if (!this._hass || !this._players.length) return;
+    try {
+      const res = await this._hass.callWS({
+        type: "bestmediacard/locks",
+        entity_ids: this._players.map((p) => p.entity),
+      });
+      this._locks = { all: !!res.all, players: res.players || {} };
+    } catch (err) {
+      // older integration without locks: behave as unlocked
+      this._locks = { all: false, players: {} };
+    }
+    if (!this._$(".seg")) return;
+    this._renderSpeakers();
+    this._applyLock();
+  }
+
+  /** Grey out tiles and player bar of a locked room and show a big lock on top. */
+  _applyLock() {
+    const locked = this._isLocked(this._speaker);
+    const wrap = this._$(".wrap");
+    if (!wrap) return;
+    const was = wrap.classList.contains("locked");
+    wrap.classList.toggle("locked", locked);
+    this._$(".veil").classList.toggle("hidden", !locked);
+    if (locked && !was) {
+      if (this._stack.length) this._leave(0);
+      this._$(".chapwrap")?.classList.add("hidden");
+    }
+  }
+
   _shake(el) {
     if (!el) return;
     el.classList.remove("shake");
@@ -1093,7 +1168,8 @@ class BestMediaCard extends HTMLElement {
   async _subscribe() {
     if (this._unsubEvents || !this._hass?.connection) return;
     try {
-      this._unsubEvents = await this._hass.connection.subscribeMessage(() => this._reloadAll(), {
+      this._unsubEvents = await this._hass.connection.subscribeMessage(
+        (ev) => (ev && ev.reason === "locks" ? this._fetchLocks() : this._reloadAll()), {
         type: "bestmediacard/subscribe",
       });
     } catch (err) {
@@ -1105,6 +1181,7 @@ class BestMediaCard extends HTMLElement {
     clearTimeout(this._reloadTimer);
     this._reloadTimer = setTimeout(() => {
       this._load(null);
+      this._fetchLocks();
       if (this._stack.length) this._load(this._stack[this._stack.length - 1].id);
     }, 300);
   }

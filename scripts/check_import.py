@@ -29,7 +29,7 @@ for n in ["homeassistant.components.http.auth", "homeassistant.components.websoc
           "homeassistant.components.frontend", "homeassistant.components.panel_custom",
           "homeassistant.config_entries", "homeassistant.core", "homeassistant.exceptions",
           "homeassistant.helpers.device_registry", "homeassistant.helpers.entity_registry",
-          "homeassistant.helpers.event", "homeassistant.helpers.storage", "homeassistant.helpers.aiohttp_client",
+          "homeassistant.helpers.event", "homeassistant.helpers.entity_platform", "homeassistant.components.switch", "homeassistant.const", "homeassistant.helpers.storage", "homeassistant.helpers.aiohttp_client",
           "homeassistant.helpers.config_validation", "homeassistant.helpers.typing", "homeassistant.helpers.http",
           "homeassistant.util.dt",
           "homeassistant", "music_assistant_models.enums"]:
@@ -41,6 +41,9 @@ sys.modules["homeassistant.components.http"].HomeAssistantView = _View
 class _Flow:
     def __init_subclass__(cls, **kw): pass
 sys.modules["homeassistant.config_entries"].ConfigFlow = _Flow
+class _Entity:
+    def async_on_remove(self, f): pass
+sys.modules["homeassistant.components.switch"].SwitchEntity = _Entity
 
 try:
     import aiohttp  # noqa: F401
@@ -48,7 +51,7 @@ except ImportError:
     stub("aiohttp")
 
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else "custom_components")
-for m in ["bestmediacard", "bestmediacard.manager", "bestmediacard.websocket", "bestmediacard.image", "bestmediacard.config_flow"]:
+for m in ["bestmediacard", "bestmediacard.manager", "bestmediacard.websocket", "bestmediacard.image", "bestmediacard.config_flow", "bestmediacard.switch"]:
     importlib.import_module(m)
 from bestmediacard.manager import CONFIG_SCHEMA, normalize_uri
 assert normalize_uri("https://open.spotify.com/playlist/2eAJKoGXzQHsXlFr8aFmLI?si=x") == "spotify://playlist/2eAJKoGXzQHsXlFr8aFmLI"

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.16.0] - 2026-12-12
+
+### Neu
+- **Sperre per Schalter:** Die Steuerung über die Karte lässt sich vorübergehend für einzelne Räume oder für alle sperren, z. B. wenn Besuch da ist und das Kind nicht die Musik für alle ändern soll.
+  - Neue Schalter-Entitäten unter dem Gerät „Kinder-Player“: „Sperre alle Räume“ und „Sperre <Raum>“ für jeden Music-Assistant-Player. An = gesperrt. Neue Player bekommen ihren Schalter automatisch.
+  - Gesperrte Räume tragen im Player-Schalter ein Schloss und lassen sich nicht auswählen. Ist der gewählte Raum gesperrt, sind Kacheln und Player-Leiste ausgegraut und ein großes Schloss erscheint, Tippen lässt es nur wackeln.
+  - Musik zieht nicht aus einem gesperrten Raum mit und nicht in einen hinein. Laufende Wiedergabe läuft weiter.
+  - Die Sperre wird auch auf dem Server durchgesetzt, gilt sofort auf allen Karten und bleibt über Neustarts erhalten.
+- Neuer Test für die Sperre in der Pipeline
+
 ## [0.15.0] - 2026-12-05
 
 ### Performance

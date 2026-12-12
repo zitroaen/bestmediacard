@@ -11,5 +11,12 @@
       "single_instance_allowed": "Best Media Card ist bereits eingerichtet.",
       "no_music_assistant": "Music Assistant ist nicht eingerichtet. Bitte zuerst die Music-Assistant-Integration hinzufügen."
     }
+  },
+  "entity": {
+    "switch": {
+      "lock_all": {
+        "name": "Sperre alle Räume"
+      }
+    }
   }
 }
