@@ -164,6 +164,19 @@ async def ws_jump(hass, connection, msg) -> None:
     )
 
 
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/locks", vol.Required("entity_ids"): [str]}
+)
+@websocket_api.async_response
+async def ws_locks(hass, connection, msg) -> None:
+    """Which of the card's players are locked right now (lock switches)."""
+
+    async def get(m: Manager) -> dict[str, Any]:
+        return m.locks_for(msg["entity_ids"])
+
+    await _run(hass, connection, msg, get)
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
 @callback
 def ws_subscribe(hass, connection, msg) -> None:
@@ -257,6 +270,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_transfer,
         ws_chapters,
         ws_jump,
+        ws_locks,
         ws_subscribe,
         ws_refresh,
         ws_config_get,
