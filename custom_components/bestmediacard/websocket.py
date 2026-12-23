@@ -247,6 +247,13 @@ async def ws_preview(hass, connection, msg) -> None:
     )
 
 
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/covers"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_covers(hass, connection, msg) -> None:
+    await _run(hass, connection, msg, lambda m: m.covers(connection.refresh_token_id))
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/refresh"})
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -277,5 +284,6 @@ def async_register(hass: HomeAssistant) -> None:
         ws_config_save,
         ws_search,
         ws_preview,
+        ws_covers,
     ):
         websocket_api.async_register_command(hass, handler)

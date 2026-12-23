@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.17.0";
+const CARD_VERSION = "0.18.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -136,6 +136,8 @@ const STYLE = `
   .seg .face { font-size: calc(var(--nav) * .42); line-height:1; --mdc-icon-size: calc(var(--nav) * .45); }
   img.face { width: calc(var(--nav) * .55); height: calc(var(--nav) * .55); border-radius:50%; object-fit:cover; }
   .seg.nolabel .label { display:none; }
+  /* not enough room for all names: only the chosen room keeps its name */
+  .seg.tight button:not([aria-selected="true"]):has(.face) .label { display:none; }
   @container (max-width: 480px) { .seg:has(.face) .label { display:none; } }
   .hint { grid-column:1/-1; text-align:center; padding:40px 16px; color: var(--bmc-text2); font-size: var(--font); }
 
@@ -249,9 +251,12 @@ const STYLE = `
   .artist { font-size: calc(var(--font) * .8); color: var(--bmc-text2); white-space:nowrap;
             overflow:hidden; text-overflow:ellipsis; margin-top:-4px; }
   /* category headings between the tiles */
-  .cat { grid-column:1/-1; display:flex; align-items:center; gap: .45em; margin: calc(var(--gap) * .3) 0 0; text-align:left;
+  /* a group takes as many columns as it has tiles, so small groups share a row on wide screens */
+  .group { display:grid; gap: var(--gap); align-content:start; min-width:0; grid-template-columns: inherit; }
+  .cat { grid-column:1/-1; min-width:0; display:flex; align-items:center; gap: .45em; margin: calc(var(--gap) * .3) 0 0; text-align:left;
          font-size: calc(var(--font) * 1.25); font-weight:700; line-height:1.2; color: var(--bmc-text); }
   .cat:first-child { margin-top:0; }
+  .cat span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .cat .ce { font-size:1.5em; line-height:1; }
   .empty { grid-column:1/-1; display:flex; justify-content:center; padding:48px; opacity:.35; }
   .empty svg { width:120px; height:120px; fill: currentColor; }
@@ -300,16 +305,52 @@ const STYLE = `
   .dot.on { background: var(--bmc-accent); }
   @container (max-width: 700px) { .ctlrow { justify-content:center; } }
 
+  /* ---------- formats (class set in _fit from the real width AND height of the card)
+     default  = tall and wide (tablet, desktop): player bar at the bottom
+     f-compact = narrow or low: small cover next to the title, all buttons in one row below
+     f-side    = low and wide (phone held sideways, small wall display): player as a column on the right */
+  .f-compact, .f-side { --gap: calc(clamp(8px, 2cqw, 14px) * var(--sp, 1)); --font: clamp(13px, 2cqw, 17px); }
+  .f-compact .player, .f-side .player { display:grid; align-content:center; align-items:center; gap: calc(var(--gap) * .6) var(--gap);
+            grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "np meta" "np bar" "ctl ctl"; }
+  .f-compact .side, .f-side .side { display:contents; }
+  .f-compact .np, .f-side .np { grid-area:np; }
+  .f-compact .meta, .f-side .meta { grid-area:meta; align-self:end; }
+  .f-compact .chapbar, .f-side .chapbar { grid-area:bar; align-self:start; }
+  .f-compact .ctlrow, .f-side .ctlrow { grid-area:ctl; }
+  .f-compact .cseg, .f-side .cseg { height:28px; }
+  .f-compact .badge, .f-side .badge { right:3px; bottom:3px; padding:1px 6px; font-size:12px; }
+
+  .f-compact { --cover: calc(clamp(60px, 16cqw, 104px) * var(--cs)); --nav: clamp(44px, 9cqw, 64px);
+               --btn: calc(clamp(40px, 10.4cqw, 64px) * var(--bs)); --btn-main: calc(clamp(50px, 13.5cqw, 82px) * var(--bs)); }
+  .f-compact .ctlrow { gap: 4px; justify-content:space-between; }
+  .f-compact .controls, .f-compact .volume { gap: clamp(3px, 1.4cqw, 12px); }
+  .f-compact .dots { gap: clamp(2px, .7cqw, 6px); }
+  .f-compact .dot { width: clamp(4px, 1.2cqw, 9px); }
+  @container (max-width: 350px) { .f-compact .dots { display:none; } }
+
+  .f-side { flex-direction:row; --side: clamp(190px, 30cqw, 330px);
+            --nav: clamp(42px, calc(var(--H) * .13), 64px); --cover: calc(clamp(56px, calc(var(--H) * .24), 84px) * var(--cs));
+            --btn: calc(clamp(40px, min(calc(var(--H) * .13), calc(var(--side) / 6.2)), 64px) * var(--bs)); --btn-main: calc(var(--btn) * 1.3); }
+  .f-side .area { min-width:0; }
+  .f-side .player { width: var(--side); overflow-y:auto; scrollbar-width:none; }
+  .f-side .ctlrow { flex-direction:column; flex-wrap:nowrap; align-items:center; justify-content:center; gap: calc(var(--gap) * .8); }
+  .f-side .seg { --nav: clamp(40px, calc(var(--H) * .13), 60px); }
+  @container (max-width: 640px) { .f-side .chapbtn { display:none; } }
+  /* enough height for a big cover on top */
+  .f-side.f-tall { --cover: calc(min(calc(var(--H) * .34), calc(var(--side) * .72)) * var(--cs)); }
+  .f-side.f-tall .player { grid-template-columns: minmax(0, 1fr); grid-template-areas: "np" "meta" "bar" "ctl"; justify-items:center; }
+  .f-side.f-tall .meta { text-align:center; width:100%; }
+
   /* ---------- cover zoom */
   .zoom { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center;
           gap:20px; padding:24px; background: rgba(0,0,0,.82); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
           animation: fade .2s; }
   .zoom.hidden { display:none; }
-  .zoom img, .zoom .ph { width:min(86vw, 74vh); height:min(86vw, 74vh); border-radius: 28px; object-fit:cover;
+  .zoom img, .zoom .ph { width:min(86vw, 68vh); height:min(86vw, 68vh); border-radius: 28px; object-fit:cover;
           box-shadow: 0 12px 40px rgba(0,0,0,.5); background: var(--bmc-card); }
   .zoom .ph { display:flex; align-items:center; justify-content:center; }
   .zoom .ph svg { width:40%; height:40%; fill: var(--bmc-text2); }
-  .zoom .zt { color:#fff; text-align:center; max-width: min(86vw, 74vh); }
+  .zoom .zt { color:#fff; text-align:center; max-width: 86vw; }
   .zoom .zt b { display:block; font-size: clamp(18px, 3vmin, 30px); }
   .zoom .zt span { font-size: clamp(14px, 2.4vmin, 22px); opacity:.8; }
   .chaps { width: min(92vw, 720px); max-height: 80vh; overflow-y:auto; display:flex; flex-direction:column; gap:8px;
@@ -475,6 +516,7 @@ class BestMediaCard extends HTMLElement {
       </ha-card>
       <div class="flylayer"></div>`;
     this._applyConfig();
+    this._watchSize();
     this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
     this.shadowRoot.addEventListener("contextmenu", (ev) => ev.preventDefault());
   }
@@ -490,10 +532,69 @@ class BestMediaCard extends HTMLElement {
     wrap.style.setProperty("--ss", Number(this._opt("switch_size")) / 100);
     wrap.style.setProperty("--sp", Number(this._opt("spacing")) / 100);
     this.shadowRoot.querySelector(".chapbtn")?.classList.toggle("hidden", !this._opt("show_chapters"));
-    const cols = Number(this._opt("columns"));
-    this.shadowRoot.querySelectorAll(".grid").forEach((grid) => {
-      grid.style.gridTemplateColumns = cols > 0 ? `repeat(${cols}, minmax(0, 1fr))` : "";
+    this._fit();
+  }
+
+  /** Choose the format from the real size of the card, then the number of columns. */
+  _fit() {
+    const wrap = this._$(".wrap");
+    if (!wrap || !wrap.clientWidth) return;
+    const w = wrap.clientWidth;
+    const fixed = !!this._config.height || this._opt("layout") !== "auto"; // "auto" grows with its content
+    const h = fixed ? wrap.clientHeight : Infinity;
+    const side = w >= 480 && h < 640 && w > h * 1.25;
+    wrap.classList.toggle("f-side", side);
+    wrap.classList.toggle("f-tall", side && h >= 440);
+    wrap.classList.toggle("f-compact", !side && (w < 700 || h < 640));
+    wrap.style.setProperty("--H", `${fixed ? h : 900}px`);
+    this._fitSwitch();
+    this._fitGrid(this._$(".grid.main"), fixed);
+    this._fitGrid(this._$(".grid.sub"), fixed);
+  }
+
+  _fitSwitch() {
+    const seg = this._$(".seg");
+    seg.classList.remove("tight");
+    if (seg.scrollWidth > seg.clientWidth + 1) seg.classList.add("tight");
+  }
+
+  _fitGrid(grid, fixed) {
+    if (!grid || !grid.clientWidth) return; // folder is closed
+    const css = getComputedStyle(grid);
+    const gap = parseFloat(css.columnGap) || 0;
+    const width = grid.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    let cols = Number(this._opt("columns"));
+    if (!(cols > 0)) {
+      let tile = Number(this._opt("tile_size"));
+      if (tile === DEFAULTS.tile_size) {
+        // default size: at least three per row where there is room, and never taller than the visible area
+        if (width >= 440) tile = Math.min(tile, (width - 2 * gap) / 3);
+        if (fixed) tile = Math.min(tile, Math.max(104, grid.clientHeight * 0.62));
+      }
+      cols = Math.max(2, Math.floor((width + gap + 0.5) / (tile + gap)));
+    }
+    if (Number(grid.dataset.cols) !== cols) {
+      grid.dataset.cols = cols;
+      grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    }
+    grid.querySelectorAll(".group").forEach((g) => {
+      const n = Math.min(Number(g.dataset.n), cols);
+      // a single tile would leave no room for its heading
+      const span = Math.min(cols, Math.max(n, 2));
+      g.style.gridColumn = `span ${span}`;
+      g.style.gridTemplateColumns = `repeat(${span}, minmax(0, 1fr))`;
     });
+  }
+
+  /** Follow every size change: rotation, split view, sidebar opened, window resized. */
+  _watchSize() {
+    if (this._sizeObs || !window.ResizeObserver || !this._$(".wrap")) return;
+    this._sizeObs = new ResizeObserver(() => {
+      cancelAnimationFrame(this._sizeRaf);
+      this._sizeRaf = requestAnimationFrame(() => this._fit());
+    });
+    this._sizeObs.observe(this._$(".wrap"));
+    this._sizeObs.observe(this._$(".grid.main"));
   }
 
   _$(sel) {
@@ -569,6 +670,7 @@ class BestMediaCard extends HTMLElement {
       })
       .join("");
     this._$(".top").style.display = players.length > 1 ? "flex" : "none";
+    this._fitSwitch();
   }
 
   /** Tiles, with a heading per category if the folder contains more than one group. */
@@ -585,7 +687,7 @@ class BestMediaCard extends HTMLElement {
     return groups
       .map(({ c, items: part }) => {
         const emoji = c && c.emoji ? `<span class="ce">${esc(c.emoji)}</span>` : "";
-        return `<div class="cat" role="heading" aria-level="2">${emoji}<span>${esc(c ? c.name : "Weitere")}</span></div>${this._tileList(part)}`;
+        return `<section class="group" data-n="${part.length}"><div class="cat" role="heading" aria-level="2">${emoji}<span>${esc(c ? c.name : "Weitere")}</span></div>${this._tileList(part)}</section>`;
       })
       .join("");
   }
@@ -639,6 +741,7 @@ class BestMediaCard extends HTMLElement {
     grid.innerHTML = this._players.length
       ? this._tiles(this._items)
       : `<div class="hint">Bitte in der Kartenkonfiguration mindestens einen Player auswählen.</div>`;
+    this._fitGrid(grid, !!this._config.height || this._opt("layout") !== "auto");
   }
 
   /** Folder pop-up: header with back arrow + picture breadcrumb, tinted in the folder's colour. */
@@ -686,6 +789,7 @@ class BestMediaCard extends HTMLElement {
     const sub = this._$(".grid.sub");
     const key = `${this._stack[this._stack.length - 1].id}|${(this._subItems || []).length}`;
     sub.innerHTML = this._subItems ? this._tiles(this._subItems) : "";
+    this._fitGrid(sub, !!this._config.height || this._opt("layout") !== "auto");
     if (sub.dataset.key !== key) sub.scrollTop = 0;
     sub.dataset.key = key;
     if (this._flyFrom && this._subItems) {
@@ -1226,9 +1330,13 @@ class BestMediaCard extends HTMLElement {
       document.addEventListener("visibilitychange", this._onVisible);
     }
     this._syncTick();
+    this._watchSize();
   }
 
   disconnectedCallback() {
+    this._sizeObs?.disconnect();
+    this._sizeObs = null;
+    cancelAnimationFrame(this._sizeRaf);
     clearInterval(this._tick);
     this._tick = null;
     if (this._onVisible) {

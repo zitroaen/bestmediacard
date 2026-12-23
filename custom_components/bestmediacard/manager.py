@@ -1515,6 +1515,26 @@ class Manager:
                 )
         return out
 
+    async def covers(self, refresh_token_id: str | None) -> dict[str, dict[str, Any]]:
+        """Cover, name and kind of everything in the list of the parent panel."""
+
+        async def one(node: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+            uri = node["uri"] if node["type"] == NODE_MEDIA else node["source"]["uri"]
+            if not uri:
+                return None
+            try:
+                item = await self._item(uri)
+            except HomeAssistantError:
+                return node["id"], {"missing": True}
+            return node["id"], {
+                "image": self.image_url(self._raw_image(item), refresh_token_id),
+                "name": getattr(item, "name", ""),
+                "subtitle": _artists(item),
+            }
+
+        found = await asyncio.gather(*(one(n) for n in self.config["nodes"]))
+        return dict(row for row in found if row)
+
     async def preview(
         self, source: dict[str, Any], refresh_token_id: str | None
     ) -> list[dict[str, Any]]:

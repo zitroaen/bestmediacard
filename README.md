@@ -42,13 +42,14 @@ Die Karte wird automatisch geladen, du musst keine Dashboard-Ressource anlegen.
 
 Seitenleiste → **Kinder-Player**:
 
-- **Inhalte:** Ordner und Einträge anlegen. Die URI kannst du über die Suche übernehmen oder direkt eintragen (`spotify:album:…`, `https://open.spotify.com/…`, `library://album/12`). Das Cover kommt automatisch, eigene Bilder gehen über `/local/...`.
-- **Automatischer Ordner:** Bei „Inhalt“ eine Quelle wählen:
+- **Hinzufügen:** Nach Serie, Album, Playlist oder Lied suchen und den Treffer antippen, oder einen Link einfügen (`https://open.spotify.com/…`, `spotify:album:…`, `library://album/12`). Name und Cover kommen automatisch, eigene Bilder gehen unter *Erweitert* über `/local/...`.
+- **Automatische Ordner:** Serien und Playlists werden zu Ordnern, die sich selbst füllen:
   - *Künstler/Serie:* jede Folge (meist ein Album) wird eine Kachel, neue Folgen erscheinen von selbst
-  - *Playlist:* jeder Titel wird eine Kachel. So pflegt ihr Lieder direkt in Spotify. Spotify-Playlists können keine ganzen Alben enthalten, für Hörspiele passt deshalb die Quelle *Künstler/Serie* besser.
-  - *Album:* jeder Titel wird eine Kachel
+  - *Playlist:* jeder Titel wird eine Kachel. So pflegt ihr Lieder direkt in Spotify. Spotify-Playlists können keine ganzen Alben enthalten, für Hörspiele passt deshalb *Künstler/Serie* besser.
+  - *Album:* wird zuerst eine einzelne Kachel. Mit *Auf der Karte → Ordner* wird jeder Titel eine Kachel.
 
-  Über *Vorschau laden* blendet ihr einzelne Folgen aus.
+  Einzelne Folgen blendet ihr unter *Inhalt* aus.
+- **Sortieren und verschieben:** am Griff ⠿ ziehen, auch in einen anderen Ordner, oder *Liegt in* und die Pfeile verwenden
 - **Kategorien:** anlegen, sortieren und dann bei Ordnern und Einträgen zuordnen. Ein Ordner gibt seine Kategorie an alles darin weiter.
 - **Einstellungen:** Standard fürs Fortsetzen
 
@@ -95,6 +96,9 @@ volume_dots: 6
 Alle Werte außer `players` sind optional. Die Karte merkt sich pro Gerät den zuletzt gewählten Player.
 
 Am besten legst du ein eigenes Dashboard mit einer Ansicht vom Typ **Panel** an, die nur diese Karte enthält.
+
+### Formate
+Die Karte wählt ihr Layout selbst nach ihrer tatsächlichen Breite und Höhe, auch beim Drehen des Geräts: Player-Leiste unten (Tablet, Desktop), kompakte Leiste (Handy hoch, schmale Spalten, kleine Displays) oder Player rechts (Handy quer, flache Wanddisplays). Wer `tile_size` oder `columns` selbst setzt, bekommt genau diese Werte.
 
 ### Mehr Platz auf großen Bildschirmen
 - Ansicht vom Typ **Panel** verwenden. In Masonry- oder Abschnitts-Ansichten bekommt die Karte nur eine schmale Spalte.
