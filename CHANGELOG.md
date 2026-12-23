@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.18.0] - 2026-12-23
+
+### Neu
+- **Karte für alle Formate:** Das Layout richtet sich jetzt nach Breite und Höhe statt nur nach der Breite.
+  - Schmal (Handy hoch, schmale Dashboard-Spalte, kleine quadratische Displays): kleines Cover neben dem Titel, alle Knöpfe in einer Reihe.
+  - Flach und breit (Handy quer, kleine Wanddisplays): Player als Spalte rechts, die Kacheln bekommen die volle Höhe.
+  - Bei der Standard-Kachelgröße passt sich die Spaltenzahl an, sodass möglichst ganze Kacheln zu sehen sind. Ein eigener Wert für `tile_size` oder `columns` gilt weiterhin genau so.
+  - Kleine Kategorien teilen sich auf breiten Bildschirmen eine Zeile.
+  - Reicht der Platz im Player-Schalter nicht, behält nur der gewählte Raum seinen Namen.
+- **Neue Eltern-Ansicht:**
+  - Am Handy sind Liste und Bearbeiten getrennte Ansichten, die Kopfzeile ist flacher.
+  - „+ Hinzufügen“ startet mit der Suche: Ein Tipp auf den Treffer übernimmt Name, Cover und Typ. Links lassen sich in dasselbe Feld einfügen. Serien und Playlists werden zu Ordnern, die sich selbst füllen.
+  - Bei Playlists, Alben und Serien lässt sich umschalten: eine Kachel oder ein Ordner mit einzelnen Kacheln.
+  - Cover in der Liste, Ordner zum Zuklappen
+  - Verschieben und sortieren durch Ziehen am Griff oder über „Liegt in“
+  - Tageslimit, Zeitsteuerung, Fortsetzen und Erweitertes sind eingeklappt und zeigen ihren aktuellen Wert.
+  - Nicht gespeicherte Änderungen bleiben erhalten, wenn man die Seite innerhalb von Home Assistant verlässt.
+
 ## [0.17.0] - 2026-12-23
 
 ### Neu
