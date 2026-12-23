@@ -17,6 +17,26 @@
       "lock_all": {
         "name": "Lock all rooms"
       }
+    },
+    "sensor": {
+      "listened_today": {
+        "name": "Listening time today"
+      },
+      "listened_week": {
+        "name": "Listening time last 7 days"
+      },
+      "listened_total": {
+        "name": "Listening time all time"
+      },
+      "starts_today": {
+        "name": "Started today"
+      },
+      "last_played": {
+        "name": "Last played"
+      },
+      "favourite": {
+        "name": "Favourite title"
+      }
     }
   }
 }

@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.17.0] - 2026-12-23
+
+### Neu
+- **Kategorien:** Im neuen Tab „Kategorien“ der Eltern-Ansicht legst du Kategorien mit Emoji und Reihenfolge an, z. B. 🎧 Hörspiele und 🎵 Musik. Ordner geben ihre Kategorie an alles darin weiter, Einträge (auch in automatischen Ordnern) können eine eigene haben.
+  - Die Karte zeigt die Kacheln nach Kategorien gruppiert. Abschaltbar mit `group_by_category: false`. Ohne Kategorien ändert sich nichts.
+  - Die Liste in der Eltern-Ansicht lässt sich nach Ordnern oder nach Kategorien anzeigen.
+- **Tageslimit:** Für Einträge, Ordner und Kategorien lässt sich festlegen, wie viele Minuten pro Tag gehört werden darf. Danach stoppt die Wiedergabe und der Inhalt ist bis Mitternacht mit ⏳ gesperrt.
+- **Statistik als Sensoren:** Hörzeit heute (gesamt, pro Kategorie, pro Raum), Hörzeit der letzten 7 Tage, Hörzeit insgesamt, Anzahl Starts heute, zuletzt gehört und Lieblingstitel der letzten 30 Tage mit Top 10. Gezählt wird nur, was über die Karte gestartet wurde und wirklich spielt.
+- Beim ausgewählten Eintrag steht ein 🗑 direkt in der Liste
+
+### Behoben
+- **Löschen in der Eltern-Ansicht:** Wurde direkt vorher ein Feld geändert, ging der Tipp auf „Löschen“ (oder einen anderen Knopf) verloren. Außerdem kommt die Rückfrage jetzt als eigenes Fenster statt über den Browser, der sie stillschweigend unterdrücken kann.
+- Löschen wird sofort gespeichert. Bisher war der Eintrag ohne „Speichern“ beim nächsten Öffnen wieder da.
+- „Speichern“ ist schon beim Tippen aktiv, nicht erst nach dem Verlassen des Feldes
+
 ## [0.16.0] - 2026-12-12
 
 ### Neu

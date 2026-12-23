@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.16.0";
+const CARD_VERSION = "0.17.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -42,6 +42,7 @@ const DEFAULTS = {
   idle_timeout: 120,
   show_names: false,
   show_tile_artist: false,
+  group_by_category: true,
   show_now_playing: true,
   tile_size: 220,
   volume_dots: 6,
@@ -247,6 +248,11 @@ const STYLE = `
           display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .artist { font-size: calc(var(--font) * .8); color: var(--bmc-text2); white-space:nowrap;
             overflow:hidden; text-overflow:ellipsis; margin-top:-4px; }
+  /* category headings between the tiles */
+  .cat { grid-column:1/-1; display:flex; align-items:center; gap: .45em; margin: calc(var(--gap) * .3) 0 0; text-align:left;
+         font-size: calc(var(--font) * 1.25); font-weight:700; line-height:1.2; color: var(--bmc-text); }
+  .cat:first-child { margin-top:0; }
+  .cat .ce { font-size:1.5em; line-height:1; }
   .empty { grid-column:1/-1; display:flex; justify-content:center; padding:48px; opacity:.35; }
   .empty svg { width:120px; height:120px; fill: currentColor; }
 
@@ -499,6 +505,7 @@ class BestMediaCard extends HTMLElement {
   async _load(folderId) {
     try {
       const res = await this._hass.callWS({ type: "bestmediacard/browse", folder_id: folderId });
+      this._categories = res.categories || this._categories;
       if (folderId) {
         // ignore late answers for folders that are no longer open
         if (this._stack[this._stack.length - 1]?.id !== folderId) return;
@@ -564,8 +571,26 @@ class BestMediaCard extends HTMLElement {
     this._$(".top").style.display = players.length > 1 ? "flex" : "none";
   }
 
+  /** Tiles, with a heading per category if the folder contains more than one group. */
   _tiles(items) {
     if (!items.length) return `<div class="empty">${icon(P.music)}</div>`;
+    const cats = this._opt("group_by_category") ? this._categories || [] : [];
+    const groups = [...cats, null]
+      .map((c) => ({
+        c,
+        items: items.filter((it) => (c ? it.category === c.id : !cats.some((x) => x.id === it.category))),
+      }))
+      .filter((g) => g.items.length);
+    if (groups.length < 2) return this._tileList(items);
+    return groups
+      .map(({ c, items: part }) => {
+        const emoji = c && c.emoji ? `<span class="ce">${esc(c.emoji)}</span>` : "";
+        return `<div class="cat" role="heading" aria-level="2">${emoji}<span>${esc(c ? c.name : "Weitere")}</span></div>${this._tileList(part)}`;
+      })
+      .join("");
+  }
+
+  _tileList(items) {
     const showName = !!this._opt("show_names");
     const showArtist = !!this._opt("show_tile_artist");
     return items
@@ -1304,6 +1329,7 @@ const EDITOR_LABELS = {
   show_player_names: "Namen im Player-Schalter anzeigen",
   show_names: "Titel unter den Kacheln",
   show_tile_artist: "Künstler unter den Kacheln",
+  group_by_category: "Nach Kategorien gruppieren (Kategorien pflegst du unter „Kinder-Player“)",
   show_now_playing: "Titel und Künstler im Player (was gerade läuft)",
   tile_size: "Kachelgröße (Mindestbreite, bestimmt die Spaltenzahl automatisch)",
   button_size: "Größe der Knöpfe",
@@ -1409,6 +1435,7 @@ class BestMediaCardEditor extends HTMLElement {
           { name: "show_player_names", selector: { boolean: {} } },
           { name: "show_names", selector: { boolean: {} } },
           { name: "show_tile_artist", selector: { boolean: {} } },
+          { name: "group_by_category", selector: { boolean: {} } },
           { name: "show_now_playing", selector: { boolean: {} } },
           { name: "show_chapter_bar", selector: { boolean: {} } },
           { name: "show_chapters", selector: { boolean: {} } },

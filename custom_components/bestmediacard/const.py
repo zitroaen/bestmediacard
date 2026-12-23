@@ -1,7 +1,7 @@
 """Constants for Best Media Card."""
 
 DOMAIN = "bestmediacard"
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 
 MA_DOMAIN = "music_assistant"
 
@@ -9,6 +9,7 @@ STORAGE_VERSION = 1
 STORAGE_KEY = f"{DOMAIN}.config"
 RESUME_STORAGE_KEY = f"{DOMAIN}.resume"
 LOCKS_STORAGE_KEY = f"{DOMAIN}.locks"
+STATS_STORAGE_KEY = f"{DOMAIN}.stats"
 
 STATIC_URL = f"/{DOMAIN}_static"
 CARD_URL = f"{STATIC_URL}/bestmediacard-card.js"

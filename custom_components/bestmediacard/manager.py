@@ -31,6 +31,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .schedule import MODES, SYMBOLS, is_locked, next_boundary, parse_time
+from .tracker import ListeningTracker
 from .const import (
     DEFAULT_SETTINGS,
     IMAGE_URL,
@@ -139,17 +140,35 @@ SCHEDULE_SCHEMA = vol.Schema(
     extra=vol.REMOVE_EXTRA,
 )
 
+LIMIT = vol.All(vol.Coerce(int), vol.Range(min=0, max=1440))
+
 OVERRIDE_SCHEMA = vol.Schema(
     {
+        # minutes per day, 0 = no limit
+        vol.Optional("limit", default=0): LIMIT,
         vol.Optional("name", default=""): str,
         vol.Optional("image", default=""): str,
+        vol.Optional("category", default=""): str,
         vol.Optional("schedule", default=dict): SCHEDULE_SCHEMA,
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
+CATEGORY_SCHEMA = vol.Schema(
+    {
+        # minutes per day, 0 = no limit
+        vol.Optional("limit", default=0): LIMIT,
+        vol.Required("id"): str,
+        vol.Optional("name", default=""): str,
+        vol.Optional("emoji", default=""): str,
     },
     extra=vol.REMOVE_EXTRA,
 )
 
 NODE_SCHEMA = vol.Schema(
     {
+        # minutes per day, 0 = no limit
+        vol.Optional("limit", default=0): LIMIT,
         vol.Required("id"): str,
         vol.Required("type"): vol.In([NODE_FOLDER, NODE_MEDIA]),
         vol.Optional("parent", default=None): vol.Any(None, str),
@@ -160,6 +179,8 @@ NODE_SCHEMA = vol.Schema(
         vol.Optional("resume", default="inherit"): vol.In(RESUME_MODES),
         vol.Optional("uri", default=""): URI,
         vol.Optional("source", default=dict): SOURCE_SCHEMA,
+        # category id; "" = same as the folder above
+        vol.Optional("category", default=""): str,
         vol.Optional("excluded", default=list): [str],
         vol.Optional("schedule", default=dict): SCHEDULE_SCHEMA,
         # per entry changes inside automatic folders, keyed by media uri
@@ -186,6 +207,8 @@ SETTINGS_SCHEMA = vol.Schema(
 CONFIG_SCHEMA = vol.Schema(
     {
         vol.Optional("nodes", default=list): [NODE_SCHEMA],
+        # list order = order of the groups on the card
+        vol.Optional("categories", default=list): [CATEGORY_SCHEMA],
         vol.Optional("settings", default=dict): SETTINGS_SCHEMA,
     },
     extra=vol.REMOVE_EXTRA,
@@ -259,6 +282,7 @@ class Manager:
         self._unsub_boundary = None
         self._listeners: set[Callable[[dict[str, Any]], None]] = set()
         self._refreshing = False
+        self.tracker = ListeningTracker(hass, self)
 
     # ------------------------------------------------------------------ #
     # Lifecycle / storage
@@ -289,16 +313,19 @@ class Manager:
                     str(k): bool(v) for k, v in (stored_locks.get("players") or {}).items() if v
                 },
             }
+        await self.tracker.async_load()
 
     @callback
     def async_start(self) -> None:
         """Start background work (only what is configured)."""
         self._schedule_refresh()
         self._schedule_boundary()
+        self.tracker.async_start()
 
     @callback
     def async_stop(self) -> None:
         """Stop tracking players."""
+        self.tracker.async_stop()
         if self._unsub_state:
             self._unsub_state()
             self._unsub_state = None
@@ -331,11 +358,17 @@ class Manager:
         for node in new["nodes"]:
             if node["parent"] is not None and node["parent"] not in ids:
                 node["parent"] = None
+        known = {c["id"] for c in new["categories"]}
+        for item in new["nodes"]:
+            for target in (item, *item["overrides"].values()):
+                if target["category"] not in known:
+                    target["category"] = ""
         self.config = new
         # caches stay valid: they are keyed by source uri/type/sort, not by folder
         await self._store.async_save(self.config)
         self._schedule_refresh()
         self._schedule_boundary()
+        self.tracker.async_recheck()
         self._notify("config")
         return self.config
 
@@ -581,6 +614,28 @@ class Manager:
                 return node
         return None
 
+    def category_name(self, category_id: str | None) -> str | None:
+        for category in self.config["categories"]:
+            if category["id"] == category_id:
+                return category["name"] or category["emoji"] or "Ohne Namen"
+        return None
+
+    def _category(self, node_id: str | None, uri: str | None = None) -> str:
+        """Category of an entry: its own, otherwise the one of the nearest folder above."""
+        seen: set[str] = set()
+        while node_id and node_id not in seen:
+            seen.add(node_id)
+            node = self._node(node_id)
+            if node is None:
+                break
+            if uri and (own := node["overrides"].get(uri, {}).get("category")):
+                return own
+            uri = None
+            if node["category"]:
+                return node["category"]
+            node_id = node["parent"]
+        return ""
+
     def get_mass(self) -> Any:
         """Return the Music Assistant client of the HA integration."""
         for entry in self.hass.config_entries.async_entries(MA_DOMAIN):
@@ -789,6 +844,104 @@ class Manager:
             }
         return None
 
+    # ---- daily limits (minutes per entry, folder or category)
+
+    def _limit_keys(self, ref: str) -> list[str]:
+        """The entry itself and every folder above it."""
+        keys = [ref] if REF_SEP in ref else []
+        node_id: str | None = ref.split(REF_SEP, 1)[0]
+        while node_id and node_id not in keys:
+            node = self._node(node_id)
+            if node is None:
+                break
+            keys.append(node_id)
+            node_id = node["parent"]
+        return keys
+
+    def _limit_of(self, key: str) -> int:
+        node_id, _, uri = key.partition(REF_SEP)
+        node = self._node(node_id) or {}
+        return int((node.get("overrides", {}).get(uri, {}) if uri else node).get("limit") or 0)
+
+    def category_limit(self, category_id: str) -> int:
+        return next(
+            (int(c.get("limit") or 0) for c in self.config["categories"] if c["id"] == category_id), 0
+        )
+
+    def limit_left(self, ref: str, with_category: bool = True) -> float | None:
+        """Seconds left today (0 = used up), None without any limit."""
+        stats, today = self.tracker.stats, dt_util.now().date()
+        left = [
+            limit * 60 - stats.part("nodes", key, today)
+            for key in self._limit_keys(ref)
+            if (limit := self._limit_of(key))
+        ]
+        node_id, _, uri = ref.partition(REF_SEP)
+        category = self._category(node_id, uri or None) if with_category else ""
+        if category and (limit := self.category_limit(category)):
+            left.append(limit * 60 - stats.part("categories", category, today))
+        if not left:
+            return None
+        return min(left) if min(left) > 0.5 else 0
+
+    def _limit_lock(self, ref: str) -> dict[str, Any] | None:
+        """Lock (hourglass) once the time for today is used up."""
+        if self.limit_left(ref, not self._mixed_folder(ref)) == 0:
+            return {"mode": "lock", "symbol": "hourglass", "stop": True}
+        return None
+
+    def _mixed_folder(self, ref: str) -> bool:
+        """A folder that also holds other categories stays open when its own one is used up."""
+        node = self._node(ref)
+        if node is None or node["type"] != NODE_FOLDER:
+            return False
+        own = self._category(ref)
+        below, todo = [], [ref]
+        while todo:
+            current = todo.pop()
+            children = [
+                n for n in self.config["nodes"] if n["parent"] == current and n["id"] not in below
+            ]
+            below += [n["id"] for n in children]
+            todo += [n["id"] for n in children]
+        found = {self._category(n) for n in below}
+        for node_id in (ref, *below):
+            for override in (self._node(node_id) or {}).get("overrides", {}).values():
+                if override.get("category"):
+                    found.add(override["category"])
+        return bool(found - {own})
+
+    @callback
+    def async_limit_reached(self, entity_id: str, name: str) -> None:
+        _LOGGER.info("Daily limit reached, pausing %s (%s)", entity_id, name)
+        self.hass.async_create_task(
+            self.hass.services.async_call("media_player", "media_pause", {"entity_id": entity_id})
+        )
+        self._notify("schedule")
+
+    @callback
+    def async_limits_reset(self) -> None:
+        """Midnight: everything is available again."""
+        items = [*self.config["categories"], *self.config["nodes"]]
+        items += [o for n in self.config["nodes"] for o in n["overrides"].values()]
+        if any(i.get("limit") for i in items):
+            self._notify("schedule")
+
+    def usage_today(self) -> dict[str, dict[str, float]]:
+        """Seconds listened today, for the parent panel."""
+        day = self.tracker.stats.days.get(dt_util.now().date().isoformat(), {})
+        return {k: dict(day.get(k, {})) for k in ("categories", "nodes")}
+
+    def _check_available(self, entity_id: str) -> None:
+        """Paused because the time is up: the card must not simply continue it."""
+        ref = self.tracker.current_ref(entity_id)
+        state = self.hass.states.get(entity_id)
+        if ref is None or (state is not None and state.state == "playing"):
+            return
+        lock = self._ref_lock(ref, dt_util.now())
+        if lock and lock["stop"]:
+            raise HomeAssistantError("Dieser Inhalt ist gerade nicht verfügbar")
+
     def _chain_lock(self, node_id: str | None, now: Any) -> dict[str, Any] | None:
         """Lock of a node or of any folder above it ("hide" wins over "lock")."""
         found: dict[str, Any] | None = None
@@ -809,8 +962,12 @@ class Manager:
             folder_id, uri = ref.split(REF_SEP, 1)
             folder = self._node(folder_id)
             override = (folder or {}).get("overrides", {}).get(uri, {})
-            return self._lock_info(override.get("schedule"), now) or self._chain_lock(folder_id, now)
-        return self._chain_lock(ref, now)
+            return (
+                self._lock_info(override.get("schedule"), now)
+                or self._chain_lock(folder_id, now)
+                or self._limit_lock(ref)
+            )
+        return self._chain_lock(ref, now) or self._limit_lock(ref)
 
     def _all_schedules(self) -> list[dict[str, Any]]:
         out = []
@@ -857,7 +1014,7 @@ class Manager:
         if folder_id and (folder is None or folder["type"] != NODE_FOLDER):
             raise HomeAssistantError("Ordner nicht gefunden")
         now = dt_util.now()
-        folder_lock = self._chain_lock(folder_id, now) if folder_id else None
+        folder_lock = self._ref_lock(folder_id, now) if folder_id else None
         if folder_lock:
             # the folder became unavailable while it was open: the card closes it
             return {"folder": {"id": folder_id}, "items": [], "locked": folder_lock}
@@ -869,7 +1026,9 @@ class Manager:
                 if child["uri"] in excluded:
                     continue
                 override = overrides.get(child["uri"], {})
-                lock = self._lock_info(override.get("schedule"), now)
+                lock = self._lock_info(override.get("schedule"), now) or self._limit_lock(
+                    f"{folder_id}{REF_SEP}{child['uri']}"
+                )
                 if lock and lock["mode"] == "hide":
                     continue
                 items.append(
@@ -882,6 +1041,7 @@ class Manager:
                         "image": self.image_url(
                             override.get("image") or child["image"], refresh_token_id
                         ),
+                        "category": self._category(folder_id, child["uri"]),
                         "locked": lock and {"symbol": lock["symbol"]},
                     }
                 )
@@ -892,7 +1052,7 @@ class Manager:
                 (x for x in self.config["nodes"] if x["parent"] == folder_id and not x["hidden"]),
                 key=lambda x: x["order"],
             ):
-                lock = self._lock_info(n.get("schedule"), now)
+                lock = self._lock_info(n.get("schedule"), now) or self._limit_lock(n["id"])
                 if lock and lock["mode"] == "hide":
                     continue
                 locks[n["id"]] = lock
@@ -925,6 +1085,7 @@ class Manager:
                     "stack": [
                         u for u in (self.image_url(x, refresh_token_id) for x in stack) if u
                     ],
+                    "category": self._category(node["id"]),
                     "locked": locks.get(node["id"]) and {"symbol": locks[node["id"]]["symbol"]},
                 }
 
@@ -933,6 +1094,7 @@ class Manager:
         return {
             "folder": {"id": folder_id, "parent": folder["parent"] if folder else None},
             "items": items,
+            "categories": self.config["categories"],
         }
 
     async def _folder_preview(
@@ -1064,11 +1226,23 @@ class Manager:
             except Exception as err2:  # noqa: BLE001
                 raise HomeAssistantError(f"Wiedergabe fehlgeschlagen: {err2}") from err2
 
+        name, category = self._describe(ref, media)
+        self.tracker.async_started(
+            entity_id, queue_id, uri, name or uri, category, ref, self._limit_keys(ref)
+        )
+
         if resume:
             self.hass.async_create_background_task(
                 self._after_start(entity_id, queue_id, uri, state, gen),
                 f"{__name__}.after_start",
             )
+
+    def _describe(self, ref: str, media: Any) -> tuple[str, str]:
+        """Name and category of a tile for the statistics."""
+        folder_id, _, uri = ref.partition(REF_SEP)
+        node = self._node(folder_id) or {}
+        own = node.get("overrides", {}).get(uri, {}).get("name") if uri else node.get("name")
+        return own or getattr(media, "name", None) or "", self._category(folder_id, uri or None)
 
     async def _after_start(
         self,
@@ -1145,6 +1319,7 @@ class Manager:
         if session is not None:
             session.queue_id = target_queue
             self._sessions[target] = session
+        self.tracker.async_moved(source, target, target_queue)
         self._generation[source] = self._generation.get(source, 0) + 1
         self._resubscribe()
         return True
@@ -1176,6 +1351,7 @@ class Manager:
     async def jump(self, entity_id: str, index: int, max_volume: float) -> None:
         """Jump to a chapter (queue index)."""
         self._check_unlocked(entity_id)
+        self._check_available(entity_id)
         queue_id = self.player_id(entity_id)
         await self._clamp(entity_id, max_volume)
         try:
@@ -1186,6 +1362,8 @@ class Manager:
     async def control(self, entity_id: str, action: str, max_volume: float) -> None:
         """Transport controls from the card."""
         self._check_unlocked(entity_id)
+        if action != "stop":
+            self._check_available(entity_id)
         self.player_id(entity_id)
         await self._clamp(entity_id, max_volume)
         service = {

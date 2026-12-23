@@ -205,7 +205,7 @@ def ws_subscribe(hass, connection, msg) -> None:
 @websocket_api.async_response
 async def ws_config_get(hass, connection, msg) -> None:
     async def get(m: Manager) -> dict[str, Any]:
-        return {"config": m.export_config()}
+        return {"config": m.export_config(), "usage": m.usage_today()}
 
     await _run(hass, connection, msg, get)
 
