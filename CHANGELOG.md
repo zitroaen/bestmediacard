@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0] - 2026-12-23
+
+### Neu
+- **Verbleibendes Limit oben in der Kategorie:** Kategorien mit Tageslimit zeigen in ihrer Überschrift einen Balken und die verbleibenden Minuten, auch „0 Min.“, wenn die Zeit um ist. In einem geöffneten Ordner steht die Anzeige oben neben dem Pfad.
+- Eigene Einstellung im Karten-Editor (*Anzeige*) bzw. `category_time`: `bar` (Balken und Minuten, Standard), `minutes` (nur Minuten) oder `off`. Unabhängig vom Balken im Player (`show_time_left`). Wer dort bisher alles abgeschaltet hatte, sieht auch hier nichts.
+- Gibt es auf der Startseite nur eine Kategorie und hat sie ein Limit, bekommt sie jetzt trotzdem eine Überschrift mit der Anzeige.
+
 ## [0.19.0] - 2026-12-23
 
 ### Neu

@@ -79,7 +79,8 @@ theme: auto                   # auto (folgt dem Betriebssystem) | light | dark |
 show_player_names: true       # Namen im Player-Schalter
 show_names: false             # Titel unter den Kacheln
 show_tile_artist: false       # Künstler unter den Kacheln
-show_time_left: true          # Restzeit bei Tageslimit (Balken im Player, ⏳ an Kategorien und Kacheln)
+show_time_left: true          # Restzeit bei Tageslimit im Player und an Kacheln mit eigenem Limit
+category_time: bar            # verbleibendes Limit oben in der Kategorie: bar (Balken + Minuten) | minutes | off
 group_by_category: true       # Kacheln nach Kategorien gruppieren (falls welche angelegt sind)
 show_now_playing: true        # Titel und Künstler im Player
 show_chapter_bar: true        # Kapitel-Leiste mit Fortschritt, Tippen springt zum Kapitel

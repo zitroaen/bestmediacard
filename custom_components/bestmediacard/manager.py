@@ -930,17 +930,19 @@ class Manager:
             }
         today, stats = dt_util.now().date(), self.tracker.stats
         everything = stats.part("bonus", "*", today)
-        categories = {}
+        categories, totals = {}, {}
         for cat in self.config["categories"]:
             if limit := int(cat.get("limit") or 0):
                 key = cat["id"]
                 used = stats.part("categories", key, today) + self.tracker.pending("categories", key)
                 total = limit * 60 + everything + stats.part("bonus", f"cat:{key}", today)
                 categories[key] = max(0, round(total - used))
+                totals[key] = round(total)
         tiles = {r: self.limit_left(r, False) for r in refs}
         return {
             "current": current,
             "categories": categories,
+            "totals": totals,
             "tiles": {r: round(left) for r, left in tiles.items() if left is not None},
         }
 
