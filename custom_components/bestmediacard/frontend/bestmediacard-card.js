@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.19.0";
+const CARD_VERSION = "0.20.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -44,6 +44,7 @@ const DEFAULTS = {
   show_tile_artist: false,
   group_by_category: true,
   show_time_left: true,
+  category_time: "bar",
   show_now_playing: true,
   tile_size: 220,
   volume_dots: 6,
@@ -198,7 +199,7 @@ const STYLE = `
   /* while covers are on their way: their places stay empty, texts appear when they have landed */
   .grid .name, .grid .artist, .grid .cat, .grid .tl, .grid .group { transition: opacity .2s, background-color .25s; }
   .landing .tile > .cover { visibility:hidden; }
-  .landing .name, .landing .artist, .landing .cat, .landing .tl { opacity:0; }
+  .landing .name, .landing .artist, .landing .cat, .landing .tl, .landing .ctime { opacity:0; }
   @keyframes pop { from { transform: scale(.94) translateY(12px); opacity:0; } to { transform:none; opacity:1; } }
 
   /* ---------- tiles */
@@ -339,7 +340,17 @@ const STYLE = `
   @keyframes sand { 0%, 60% { transform: rotate(0); } 80%, 100% { transform: rotate(180deg); } }
   .tl { position:absolute; z-index:2; left:6%; bottom:6%; padding:3px 8px; border-radius:99px; pointer-events:none; background: rgba(0,0,0,.66); color:#fff;
         font-size: calc(var(--font) * .8); font-weight:700; line-height:1.2; }
-  .cat .tl { position:static; margin-left:auto; flex:none; background: rgba(0,0,0,.14); color:inherit; }
+  /* time left of a category: in its heading and at the top of an opened folder */
+  .ctime { margin-left:auto; flex:none; display:flex; align-items:center; gap:.45em; font-size: calc(var(--font) * 1.1); font-weight:700; line-height:1;
+           white-space:nowrap; font-variant-numeric: tabular-nums; }
+  .ctime:empty { display:none; }
+  .ctime .cbar { width: clamp(48px, 13cqw, 150px); height: clamp(9px, 1.3cqw, 14px); border-radius:99px; overflow:hidden;
+                 background: color-mix(in srgb, currentColor 28%, transparent); }
+  .ctime .cbar i { display:block; height:100%; border-radius:inherit; background: currentColor; transition: width .6s; }
+  .ctime.soon .sand { animation: sand 2s ease-in-out infinite; }
+  .crumb .ci { flex:none; }
+  @container (max-width: 560px) { .shead .cbar { display:none; } }
+  .shead .ctime { padding: .45em .7em; border-radius:99px; background: var(--bmc-card); color: var(--bmc-text); box-shadow: 0 2px 6px rgba(0,0,0,.15); }
 
   /* ---------- formats (class set in _fit from the real width AND height of the card)
      default  = tall and wide (tablet, desktop): player bar at the bottom
@@ -535,6 +546,7 @@ class BestMediaCard extends HTMLElement {
                 <div class="shead">
                   <button class="nav back" data-act="back" aria-label="Zurück">${icon(P.back)}</button>
                   <div class="crumbs"></div>
+                  <div class="ctime"></div>
                 </div>
                 <div class="grid sub"></div>
               </div>
@@ -720,7 +732,7 @@ class BestMediaCard extends HTMLElement {
 
   /** Time left today: for what is playing, per category and per tile (only where a limit is set). */
   async _fetchTime() {
-    if (!this._opt("show_time_left") || !this._speaker || !this._hass) return;
+    if ((!this._opt("show_time_left") && this._categoryTime() === "off") || !this._speaker || !this._hass) return;
     const ids = [...(this._items || []), ...(this._subItems || [])].map((it) => it.id);
     const speaker = this._speaker;
     try {
@@ -739,7 +751,33 @@ class BestMediaCard extends HTMLElement {
     return Math.ceil(secs / 60);
   }
 
-  /** Small ⏳ badges on category headings and on tiles with a limit of their own. */
+  /** Time left of categories: "bar" | "minutes" | "off". Cards that hid all times before stay that way. */
+  _categoryTime() {
+    if (this._config?.category_time === undefined && this._config?.show_time_left === false) return "off";
+    const mode = this._opt("category_time");
+    return ["bar", "minutes", "off"].includes(mode) ? mode : "off";
+  }
+
+  /** Draw the time left of a category into a heading (also "0" once it is used up). */
+  _drawCategoryTime(box, id) {
+    const mode = this._categoryTime();
+    const left = mode === "off" ? undefined : this._time?.categories?.[id];
+    if (left === undefined) {
+      if (box.firstChild) box.innerHTML = "";
+      return;
+    }
+    const total = this._time.totals?.[id];
+    const bar = mode === "bar" && total > 0;
+    const share = bar ? Math.max(0, Math.min(100, (left / total) * 100)) : 0;
+    if (!box.firstChild || !!box.querySelector(".cbar") !== bar)
+      box.innerHTML = `<span class="sand">⏳</span>${bar ? '<span class="cbar"><i></i></span>' : ""}<span class="cmin"></span>`;
+    if (bar) box.querySelector("i").style.width = `${share.toFixed(1)}%`;
+    box.querySelector(".cmin").textContent = `${this._minutes(left)} Min.`;
+    box.classList.toggle("soon", left > 0 && left < 300);
+    box.setAttribute("aria-label", `Noch ${this._minutes(left)} Minuten heute`);
+  }
+
+  /** Time left on category headings, on the opened folder and on tiles with a limit of their own. */
   _applyTime() {
     const t = this._opt("show_time_left") ? this._time : null;
     const badge = (el, left) => {
@@ -749,14 +787,18 @@ class BestMediaCard extends HTMLElement {
       if (!b) el.appendChild((b = Object.assign(document.createElement("span"), { className: "tl" })));
       if (b.textContent !== text) b.textContent = text;
     };
-    this.shadowRoot.querySelectorAll(".cat").forEach((el) => badge(el, t?.categories[el.dataset.cat]));
+    this.shadowRoot.querySelectorAll(".cat").forEach((el) => this._drawCategoryTime(el.querySelector(".ctime"), el.dataset.cat));
+    // opened folder: at the top, if everything in it belongs to the same category
+    const inside = new Set((this._subItems || []).map((it) => it.category));
+    const head = this._$(".shead .ctime");
+    if (head) this._drawCategoryTime(head, inside.size === 1 ? [...inside][0] : "");
     this.shadowRoot.querySelectorAll(".grid .tile:not(.locked)").forEach((el) => {
       let left = t?.tiles[el.dataset.id];
       // without a heading the tile itself shows the time of its category
       if (!el.closest(".group")) {
         const it = [...(this._subItems || []), ...this._items].find((x) => x.id === el.dataset.id);
         const cat = t?.categories[it?.category];
-        if (cat !== undefined && this._stack.length === 0) left = Math.min(left ?? Infinity, cat);
+        if (cat !== undefined && this._stack.length === 0 && this._categoryTime() !== "off") left = Math.min(left ?? Infinity, cat);
       }
       badge(el.querySelector(".cover"), left);
     });
@@ -833,13 +875,15 @@ class BestMediaCard extends HTMLElement {
         items: items.filter((it) => (c ? it.category === c.id : !cats.some((x) => x.id === it.category))),
       }))
       .filter((g) => g.items.length);
-    if (groups.length < 2) return this._tileList(items);
+    // a single group needs no heading, unless it is the place for the time left
+    const timed = groups.length === 1 && !this._stack.length && this._categoryTime() !== "off" && groups[0].c?.limit > 0;
+    if (groups.length < 2 && !timed) return this._tileList(items);
     return groups
       .map(({ c, items: part }) => {
         const emoji = c && c.emoji ? `<span class="ce">${esc(c.emoji)}</span>` : "";
         const color = c ? c.color || CAT_COLORS[cats.indexOf(c) % CAT_COLORS.length] : "";
         return `<section class="group" data-n="${part.length}" ${color ? `style="--c:${esc(color)}"` : ""}>
-          <div class="cat ${isLight(color) ? "dark" : ""}" role="heading" aria-level="2" data-cat="${esc(c ? c.id : "")}">${emoji}<span class="ct">${esc(c ? c.name : "Weitere")}</span></div>
+          <div class="cat ${isLight(color) ? "dark" : ""}" role="heading" aria-level="2" data-cat="${esc(c ? c.id : "")}">${emoji}<span class="ct">${esc(c ? c.name : "Weitere")}</span><span class="ctime"></span></div>
           ${this._tileList(part)}</section>`;
       })
       .join("");
@@ -1660,7 +1704,8 @@ const EDITOR_LABELS = {
   show_player_names: "Namen im Player-Schalter anzeigen",
   show_names: "Titel unter den Kacheln",
   show_tile_artist: "Künstler unter den Kacheln",
-  show_time_left: "Restzeit anzeigen (Balken im Player und ⏳ an Kategorien, nur bei Tageslimit)",
+  show_time_left: "Restzeit im Player und an Kacheln mit eigenem Tageslimit",
+  category_time: "Verbleibendes Tageslimit oben in der Kategorie",
   group_by_category: "Nach Kategorien gruppieren (Kategorien pflegst du unter „Kinder-Player“)",
   show_now_playing: "Titel und Künstler im Player (was gerade läuft)",
   tile_size: "Kachelgröße (Mindestbreite, bestimmt die Spaltenzahl automatisch)",
@@ -1769,6 +1814,19 @@ class BestMediaCardEditor extends HTMLElement {
           { name: "show_tile_artist", selector: { boolean: {} } },
           { name: "group_by_category", selector: { boolean: {} } },
           { name: "show_time_left", selector: { boolean: {} } },
+          {
+            name: "category_time",
+            selector: {
+              select: {
+                mode: "dropdown",
+                options: [
+                  { value: "bar", label: "Balken und Minuten" },
+                  { value: "minutes", label: "Nur Minuten" },
+                  { value: "off", label: "Nicht anzeigen" },
+                ],
+              },
+            },
+          },
           { name: "show_now_playing", selector: { boolean: {} } },
           { name: "show_chapter_bar", selector: { boolean: {} } },
           { name: "show_chapters", selector: { boolean: {} } },
