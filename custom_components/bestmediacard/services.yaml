@@ -1,0 +1,46 @@
+play:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          filter:
+            domain: media_player
+            integration: music_assistant
+    content:
+      required: true
+      example: Hörspiele/Conni
+      selector:
+        text:
+    shuffle:
+      default: false
+      selector:
+        boolean:
+    max_volume:
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    ignore_locks:
+      default: false
+      selector:
+        boolean:
+extend_limit:
+  fields:
+    minutes:
+      required: true
+      default: 15
+      selector:
+        number:
+          min: 1
+          max: 600
+          unit_of_measurement: min
+    category:
+      example: Hörspiele
+      selector:
+        text:
+    content:
+      example: Conni
+      selector:
+        text:

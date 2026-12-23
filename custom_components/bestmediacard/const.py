@@ -1,7 +1,7 @@
 """Constants for Best Media Card."""
 
 DOMAIN = "bestmediacard"
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 
 MA_DOMAIN = "music_assistant"
 
@@ -30,6 +30,8 @@ SOURCE_ALBUM = "album"
 SOURCES = [SOURCE_MANUAL, SOURCE_PLAYLIST, SOURCE_ARTIST, SOURCE_ALBUM]
 
 SORTS = ["natural", "year", "year_desc", "source"]
+# what happens when a daily limit is used up while something plays
+LIMIT_ENDS = ["now", "chapter", "episode"]
 RESUME_MODES = ["inherit", "on", "off"]
 
 DEFAULT_SETTINGS = {

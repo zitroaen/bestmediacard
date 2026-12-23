@@ -9,4 +9,4 @@ class Schema:
     def __init__(self, schema, extra=None): self.schema = schema
     def __call__(self, data): return data
 def _passthrough(*a, **k): return lambda v: v
-All = Any = In = Range = Coerce = Length = _passthrough
+All = Any = In = Range = Coerce = Length = Match = _passthrough

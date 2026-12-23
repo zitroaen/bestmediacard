@@ -21,6 +21,8 @@ const kindOf = (uri) => {
   return m ? m[1].toLowerCase() : "";
 };
 const isLink = (text) => /^(https?:\/\/|[a-z][\w-]*:\/\/|spotify:)\S+$/i.test(String(text).trim());
+// Same palette and order as the card.
+const CAT_COLORS = ["#7c4dff", "#fb8c00", "#00a08a", "#e91e63", "#1e88e5", "#7cb342", "#f4b400", "#8d6e63"];
 const NARROW = 800;
 // Unsaved changes survive leaving the page inside Home Assistant (back gesture, other menu item).
 let draft = null;
@@ -83,6 +85,7 @@ class BestMediaCardPanel extends HTMLElement {
     this._open = new Set(); // unfolded settings rows
     this._closed = new Set(); // folded folders
     this._scroll = {};
+    this._picked = null; // Set of ids while selecting several entries
   }
 
   set hass(hass) {
@@ -381,6 +384,35 @@ class BestMediaCardPanel extends HTMLElement {
     return n.uri ? KIND[kindOf(n.uri)] || "Eintrag" : "Noch kein Inhalt gewählt";
   }
 
+  /** Selected nodes without those whose folder is selected as well (they come along anyway). */
+  _pickedRoots() {
+    const inside = new Set();
+    for (const id of this._picked) for (const x of this._withChildren(id)) if (x !== id) inside.add(x);
+    return [...this._picked].map((id) => this._node(id)).filter((n) => n && !inside.has(n.id));
+  }
+
+  _renderBulk() {
+    const n = this._picked.size;
+    const off = n ? "" : "disabled";
+    const cats = this._cfg.categories || [];
+    const all = [...this._picked].map((id) => this._node(id)).filter(Boolean);
+    const hidden = n && all.every((x) => x.hidden);
+    return `<div class="bulk" role="toolbar" aria-label="Aktionen für die Auswahl">
+      <div class="row"><b>${n} ausgewählt</b>
+        <button data-act="pick-all">${n === this._cfg.nodes.length ? "Keine" : "Alle"}</button>
+        <button class="cta" data-act="pick-end">Fertig</button></div>
+      <div class="row">
+        ${
+          cats.length
+            ? `<select data-bulk="category" ${off} aria-label="Kategorie zuweisen"><option value="-">Kategorie …</option>
+                <option value="">Keine / wie Ordner</option>${cats.map((c) => `<option value="${esc(c.id)}">${esc(this._catLabel(c))}</option>`).join("")}</select>`
+            : ""
+        }
+        ${this._renderFolderSelect("-", null, `data-bulk="place" ${off} aria-label="Verschieben"`).replace('<option value="">', '<option value="-" selected>Verschieben …</option><option value="">')}
+        <button data-act="bulk-hide" data-hide="${hidden ? "" : "1"}" ${off}>${hidden ? "Einblenden" : "Ausblenden"}</button>
+        <button class="danger" data-act="bulk-delete" ${off}>Löschen</button></div></div>`;
+  }
+
   _renderRow(n, depth, extra = "") {
     const cat = this._groupBy === "folder" && this._cat(n.category);
     const timed = n.schedule && n.schedule.enabled;
@@ -394,10 +426,13 @@ class BestMediaCardPanel extends HTMLElement {
     ].filter(Boolean);
     const folder = this._isManual(n) && this._groupBy === "folder";
     const shut = this._closed.has(n.id);
-    return `<div class="tnode ${n.id === this._sel ? "sel" : ""} ${n.hidden ? "hid" : ""}" style="--d:${depth}" role="button" tabindex="0"
-      data-act="select" data-id="${esc(n.id)}">
+    const picked = this._picked?.has(n.id);
+    return `<div class="tnode ${(this._picked ? picked : n.id === this._sel) ? "sel" : ""} ${n.hidden ? "hid" : ""}" style="--d:${depth}" tabindex="0"
+      ${this._picked ? `role="checkbox" aria-checked="${!!picked}" data-act="pick-row"` : 'role="button" data-act="select"'} data-id="${esc(n.id)}">
       ${
-        this._groupBy === "folder"
+        this._picked
+          ? `<span class="tick ${picked ? "on" : ""}">${picked ? "✓" : ""}</span>`
+          : this._groupBy === "folder"
           ? `<span class="grip" data-act="noop" data-grip="${esc(n.id)}" title="Ziehen zum Verschieben">${svg("grip")}</span>`
           : ""
       }
@@ -422,13 +457,18 @@ class BestMediaCardPanel extends HTMLElement {
           .map((n) => this._renderRow(n, 0, n.parent && this._node(n.parent) ? `in ${this._node(n.parent).name || "Ordner"}` : ""))
           .join("");
         if (!rows && !c.id) return "";
-        return `<div class="tgroup">${esc(this._catLabel(c))}</div>${rows || '<p class="hint">Noch nichts zugeordnet.</p>'}`;
+        return `<div class="tarea" style="--c:${c.id ? esc(this._catColor(c)) : "var(--divider-color)"}"><div class="tgroup">${esc(this._catLabel(c))}</div>${rows || '<p class="hint">Noch nichts zugeordnet.</p>'}</div>`;
       })
       .join("");
   }
 
   _cat(id) {
     return id ? (this._cfg.categories || []).find((c) => c.id === id) : undefined;
+  }
+
+  _catColor(c) {
+    const i = (this._cfg.categories || []).indexOf(c);
+    return c.color || CAT_COLORS[Math.max(0, i) % CAT_COLORS.length];
   }
 
   _catLabel(c) {
@@ -473,6 +513,7 @@ class BestMediaCardPanel extends HTMLElement {
       .map((c, i) => {
         const count = this._cfg.nodes.filter((n) => n.category === c.id).length;
         return `<div class="catrow">
+          <input type="color" data-cf="color" data-i="${i}" value="${esc(this._catColor(c))}" aria-label="Farbe" title="Farbe der Kategorie">
           <input class="emo" data-cf="emoji" data-i="${i}" value="${esc(c.emoji)}" placeholder="🎧" aria-label="Emoji" maxlength="16">
           <input data-cf="name" data-i="${i}" value="${esc(c.name)}" placeholder="z. B. Hörspiele" aria-label="Name">
           <label class="lim">Limit <input type="number" inputmode="numeric" min="0" max="1440" step="5" data-cf="limit" data-i="${i}"
@@ -499,7 +540,8 @@ class BestMediaCardPanel extends HTMLElement {
     const tree = this._groupBy === "category" ? this._renderByCategory() : this._renderTree(null, 0);
     const list = `<div class="panel tree" data-scroll="tree">
         <div class="bar">
-          <button class="cta" data-act="add">+ Hinzufügen</button>
+          ${this._picked ? "" : `<button class="cta" data-act="add">+ Hinzufügen</button>`}
+          ${!this._picked && this._cfg.nodes.length > 1 ? '<button data-act="pick-start">Auswählen</button>' : ""}
           ${
             cats && this._cfg.nodes.length
               ? `<div class="chips"><button class="chip ${this._groupBy === "folder" ? "on" : ""}" data-act="group" data-by="folder">Ordner</button>
@@ -518,8 +560,9 @@ class BestMediaCardPanel extends HTMLElement {
       ? `<div class="panel editor" data-scroll="detail-${esc(sel.id)}">${this._renderEditor(sel)}</div>`
       : `<div class="panel editor"><div class="empty">${svg("folder")}<b>Nichts ausgewählt</b>
           <p>Wähle links einen Eintrag, um ihn zu bearbeiten. Zum Sortieren und Verschieben ziehst du ihn am Griff.</p></div></div>`;
-    if (this._small) return detail ? editor : list;
-    return `<div class="cols">${list}${editor}</div>`;
+    const bulk = this._picked ? this._renderBulk() : "";
+    if (this._small) return detail ? editor : `<div class="stack">${list}${bulk}</div>`;
+    return `<div class="cols">${list}${this._picked ? `<div class="panel editor">${bulk}<p class="hint">Tippe links alle Einträge an, die du gemeinsam ändern möchtest. Ein Ordner nimmt seinen Inhalt mit.</p></div>` : editor}</div>`;
   }
 
   /** Search first: a hit brings name, cover and type along. Links can be pasted into the same field. */
@@ -759,6 +802,31 @@ class BestMediaCardPanel extends HTMLElement {
           Standard: an letzter Stelle fortsetzen (gilt, wenn Ordner/Eintrag „wie übergeordnet“ steht)</label>
       </div>
       <div class="panel">
+        <h2>Nach dem Ende</h2>
+        <label class="cb"><input type="checkbox" data-set="no_autoplay" ${s.no_autoplay === false ? "" : "checked"}>
+          Nichts anderes abspielen</label>
+        <p class="hint">Music Assistant kann nach dem letzten Kapitel ähnliche Titel anhängen („Don't stop the music“).
+        Startet das Kind etwas über die Karte, wird das für diesen Player abgeschaltet und wieder eingeschaltet,
+        sobald ihr dort etwas anderes hört.</p>
+      </div>
+      <div class="panel">
+        <h2>Wenn das Tageslimit erreicht ist</h2>
+        <select data-set="limit_end" aria-label="Wenn das Tageslimit erreicht ist">${Object.entries({
+          now: "Sofort stoppen",
+          chapter: "Laufendes Kapitel oder Lied zu Ende spielen",
+          episode: "Ganze Folge zu Ende spielen",
+        })
+          .map(([k, l]) => `<option value="${k}" ${k === (s.limit_end || "now") ? "selected" : ""}>${l}</option>`)
+          .join("")}</select>
+        ${
+          (s.limit_end || "now") === "now"
+            ? ""
+            : `<label>Höchstens so viele Minuten länger</label>
+               <input type="number" inputmode="numeric" min="1" max="180" data-set="limit_extra" value="${s.limit_extra ?? 30}">
+               <p class="hint">Neues lässt sich in dieser Zeit nicht mehr starten. Bei Playlists zählt immer das laufende Lied.</p>`
+        }
+      </div>
+      <div class="panel">
         <h2>Aktualisierung</h2>
         <p class="hint">Automatische Ordner werden geprüft, sobald jemand sie öffnet: Die Karte zeigt sofort die
         bekannten Inhalte und ergänzt Neues nach ein bis zwei Sekunden. Wird eine Playlist in Music Assistant
@@ -788,12 +856,44 @@ class BestMediaCardPanel extends HTMLElement {
     switch (act) {
       case "tab":
         this._tab = el.dataset.tab;
+        this._picked = null;
         break;
       case "select":
         this._sel = el.dataset.id || null;
         this._ovrUri = null;
         if (this._small && this._sel) this._scroll[`detail-${this._sel}`] = 0;
         break;
+      case "pick-start":
+        this._picked = new Set();
+        this._sel = null;
+        break;
+      case "pick-end":
+        this._picked = null;
+        break;
+      case "pick-row":
+        this._picked[this._picked.has(el.dataset.id) ? "delete" : "add"](el.dataset.id);
+        break;
+      case "pick-all":
+        this._picked = new Set(this._picked.size === this._cfg.nodes.length ? [] : this._cfg.nodes.map((n) => n.id));
+        break;
+      case "bulk-hide":
+        for (const id of this._picked) this._node(id).hidden = !!el.dataset.hide;
+        this._touch();
+        break;
+      case "bulk-delete": {
+        const drop = new Set([...this._picked].flatMap((id) => [...this._withChildren(id)]));
+        this._ask = {
+          title: `${drop.size === 1 ? "Einen Eintrag" : `${drop.size} Einträge`} löschen?`,
+          text: `Der Inhalt ausgewählter Ordner ist mitgezählt. Das wird sofort gespeichert${this._dirty ? ", zusammen mit deinen anderen Änderungen." : "."}`,
+          yes: () => {
+            this._cfg.nodes = this._cfg.nodes.filter((n) => !drop.has(n.id));
+            this._picked = null;
+            this._touch();
+            this._save("Gelöscht ✓");
+          },
+        };
+        break;
+      }
       case "back":
         this._back();
         return;
@@ -884,7 +984,7 @@ class BestMediaCardPanel extends HTMLElement {
         this._groupBy = el.dataset.by;
         break;
       case "cat-add":
-        this._cfg.categories = [...(this._cfg.categories || []), { id: uid(), name: "", emoji: "" }];
+        this._cfg.categories = [...(this._cfg.categories || []), { id: uid(), name: "", emoji: "", color: CAT_COLORS[(this._cfg.categories || []).length % CAT_COLORS.length], limit: 0 }];
         this._touch();
         this._render();
         [...this.shadowRoot.querySelectorAll('[data-cf="name"]')].pop()?.focus();
@@ -893,11 +993,13 @@ class BestMediaCardPanel extends HTMLElement {
         const cats = this._cfg.categories;
         const i = Number(el.dataset.i), j = i + Number(el.dataset.dir);
         if (j < 0 || j >= cats.length) return;
+        for (const c of cats) c.color = this._catColor(c); // keep the colours when the order changes
         [cats[i], cats[j]] = [cats[j], cats[i]];
         this._touch();
         break;
       }
       case "cat-del": {
+        for (const c of this._cfg.categories) c.color = this._catColor(c);
         const [gone] = this._cfg.categories.splice(Number(el.dataset.i), 1);
         for (const n of this._cfg.nodes) {
           if (n.category === gone.id) n.category = "";
@@ -1110,6 +1212,20 @@ class BestMediaCardPanel extends HTMLElement {
       this._add.parent = t.value || null;
       return;
     }
+    if (t.dataset.bulk) {
+      if (value === "-") return;
+      const nodes = this._pickedRoots();
+      if (t.dataset.bulk === "category") {
+        for (const id of this._picked) this._node(id).category = value;
+        this._touch();
+        this._msg = `Kategorie für ${this._picked.size} gesetzt, noch nicht gespeichert`;
+      } else {
+        const moved = nodes.filter((n) => this._moveTo(n.id, value || null)).length;
+        this._msg = moved === nodes.length ? `${moved} verschoben, noch nicht gespeichert` : `${moved} von ${nodes.length} verschoben: Ein Ordner passt nicht in sich selbst`;
+      }
+      this._render();
+      return;
+    }
     if (t.dataset.place) {
       this._moveTo(this._sel, t.value || null);
       this._renderSoon();
@@ -1120,6 +1236,7 @@ class BestMediaCardPanel extends HTMLElement {
       const key = t.dataset.set;
       let val = value;
       if (key === "volume_step") val = Number(value) / 100;
+      else if (key === "limit_extra") val = Math.min(180, Math.max(1, Math.round(Number(value)) || 30));
       else if (t.type === "range" || t.type === "number") val = Number(value);
       this._cfg.settings[key] = val;
     } else if (t.dataset.cf) {
@@ -1231,16 +1348,21 @@ class BestMediaCardPanel extends HTMLElement {
 }
 
 const STYLE = `
-  :host { display:block; height:100vh; height:100dvh; background: var(--primary-background-color); color: var(--primary-text-color);
+  /* Notch, status bar, home indicator. Home Assistant provides the variables; on the sides it already
+     takes off what the sidebar covers. */
+  :host { --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px)); --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+          --sal: var(--safe-area-content-inset-left, var(--safe-area-inset-left, env(safe-area-inset-left, 0px)));
+          --sar: var(--safe-area-content-inset-right, var(--safe-area-inset-right, env(safe-area-inset-right, 0px)));
+          display:block; overflow:hidden; height:100vh; height:100dvh; background: var(--primary-background-color); color: var(--primary-text-color);
           font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, sans-serif)); }
   * { box-sizing:border-box; }
   .page { height:100%; display:flex; flex-direction:column; }
-  .head { flex:none; display:flex; align-items:center; gap:4px 12px; min-height:56px; padding: env(safe-area-inset-top) 16px 0;
+  .head { flex:none; display:flex; align-items:center; gap:4px 12px; min-height:56px; padding: var(--sat) calc(16px + var(--sar)) 0 calc(16px + var(--sal));
           background: var(--app-header-background-color, var(--primary-color)); color: var(--app-header-text-color, #fff); }
   h1 { font-size:20px; font-weight:400; margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .tabs { display:flex; gap:4px; flex:1; margin-left:12px; }
   .head .primary { margin-left:auto; flex:none; }
-  .small .head { flex-wrap:wrap; padding-left:8px; padding-right:12px; }
+  .small .head { flex-wrap:wrap; padding-left:calc(8px + var(--sal)); padding-right:calc(12px + var(--sar)); }
   .small h1 { flex:1; font-size:18px; }
   .small .tabs { order:9; flex:1 0 100%; margin:0; } .small .tab { flex:1; padding:8px 4px; font-size:14px; }
   svg { width:24px; height:24px; fill:currentColor; flex:none; display:block; }
@@ -1257,13 +1379,14 @@ const STYLE = `
   button.wide { width:100%; margin-top:24px; }
   button:disabled { opacity:.4; cursor:default; }
   button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, .tnode:focus-visible { outline:2px solid var(--primary-color); outline-offset:1px; }
-  .body { flex:1; min-height:0; width:100%; max-width:1300px; margin:0 auto; padding:16px; }
+  .body { flex:1; min-height:0; width:100%; max-width:1300px; margin:0 auto;
+          padding:16px calc(16px + var(--sar)) calc(16px + var(--sab)) calc(16px + var(--sal)); }
   .cols { height:100%; display:grid; grid-template-columns: minmax(300px, 2fr) 3fr; gap:16px; }
   .cols > .panel, .scroll, .small .tree, .small .editor { height:100%; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
   .scroll { display:flex; flex-direction:column; gap:16px; } .scroll > * { flex:none; }
   .small .body { padding:0; }
-  .small .scroll { padding:12px; }
-  .small .tree, .small .editor { border-radius:0; box-shadow:none; padding:12px 12px calc(24px + env(safe-area-inset-bottom)); }
+  .small .scroll { padding:12px calc(12px + var(--sar)) calc(24px + var(--sab)) calc(12px + var(--sal)); }
+  .small .tree, .small .editor { border-radius:0; box-shadow:none; padding:12px calc(12px + var(--sar)) calc(24px + var(--sab)) calc(12px + var(--sal)); }
   .panel { background: var(--card-background-color); border-radius: var(--ha-card-border-radius, 12px); padding:16px;
            box-shadow: var(--ha-card-box-shadow, 0 2px 2px rgba(0,0,0,.14)); }
   .bar { position:sticky; top:-16px; z-index:1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;
@@ -1280,6 +1403,13 @@ const STYLE = `
            background: var(--primary-color); }
   .tnode.before::before { top:-2px; } .tnode.after::before { bottom:-2px; }
   .tnode.into { outline:3px solid var(--primary-color); outline-offset:-3px; }
+  .stack { height:100%; display:flex; flex-direction:column; } .stack .tree { flex:1; }
+  .bulk .row { flex-wrap:wrap; margin:0 0 8px; } .bulk .row:last-child { margin:0; } .bulk b { flex:1; } .bulk select { flex:1 1 40%; width:auto; }
+  .stack .bulk { flex:none; padding:10px calc(12px + var(--sar)) calc(10px + var(--sab)) calc(12px + var(--sal)); background: var(--card-background-color); box-shadow:0 -4px 14px rgba(0,0,0,.18); }
+  .stack:has(.bulk) .tree { padding-bottom:12px; }
+  .bulk [data-act^="bulk"] { flex:1 1 40%; }
+  .tick { flex:none; width:26px; height:26px; margin:0 4px; border-radius:50%; border:2px solid var(--divider-color); display:flex; align-items:center; justify-content:center; font-weight:700; }
+  .tick.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
   .grip { flex:none; width:28px; height:44px; display:flex; align-items:center; justify-content:center; cursor:grab; touch-action:none;
           color: var(--secondary-text-color); opacity:.6; }
   .cov { flex:none; width:46px; height:46px; border-radius:8px; overflow:hidden; display:flex; align-items:center; justify-content:center;
@@ -1289,7 +1419,8 @@ const STYLE = `
   .tname b { font-weight:500; } .tname small { color: var(--secondary-text-color); font-size:12.5px; }
   .tname b, .tname small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .fold svg { transition:transform .15s; } .fold.open svg { transform:rotate(90deg); }
-  .tgroup { font-weight:600; font-size:14px; margin:14px 0 2px; padding:0 4px; }
+  .tarea { margin:0 0 12px; padding:8px; border-radius:12px; background: color-mix(in srgb, var(--c) 10%, transparent); border-left:5px solid var(--c); }
+  .tgroup { font-weight:600; font-size:15px; margin:2px 0 6px; padding:0 4px; }
   .hint.none { padding:4px 0 8px; }
   .empty { min-height:240px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:8px; padding:24px;
            color: var(--secondary-text-color); }
@@ -1309,19 +1440,23 @@ const STYLE = `
   .sec summary small { flex:1; min-width:0; text-align:right; color: var(--secondary-text-color); font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .sec summary svg { transition:transform .15s; opacity:.6; } .sec[open] summary svg { transform:rotate(90deg); }
   .sec .in { padding:0 0 16px; } .sec .in > :first-child { margin-top:0; }
-  .toast { position:fixed; z-index:20; left:50%; bottom:calc(20px + env(safe-area-inset-bottom)); transform:translateX(-50%); max-width:calc(100vw - 32px);
+  .page:has(.stack .bulk) ~ .toast { bottom:calc(170px + var(--sab)); }
+  .toast { pointer-events:none; position:fixed; z-index:20; left:50%; bottom:calc(20px + var(--sab)); transform:translateX(-50%); max-width:calc(100vw - 32px);
            padding:12px 18px; border-radius:10px; background:#323232; color:#fff; font-size:14px; box-shadow:0 4px 16px rgba(0,0,0,.35); }
   .catrow { display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
   .catrow input { flex:1 1 160px; width:auto; } .catrow input.emo { flex:0 0 64px; width:64px; min-width:0; text-align:center; }
   .catrow .lim { display:flex; align-items:center; gap:6px; margin:0; white-space:nowrap; }
   .catrow .lim input { flex:0 0 76px; width:76px; }
+  .catrow input[type=color] { flex:0 0 44px; width:44px; height:40px; padding:3px; cursor:pointer; }
   .catrow small { color: var(--secondary-text-color); }
   @media (max-width: 800px) {
+    .catrow input:not([type=color]):not(.emo) { flex:1 1 120px; } .catrow input.emo { flex-basis:52px; width:52px; }
+    .catrow .lim input { flex:0 0 76px !important; }
     .catrow { padding-bottom:12px; margin-bottom:12px; border-bottom:1px solid var(--divider-color); }
     .catrow .lim { flex:1 0 100%; order:1; } .catrow small { flex:1; order:2; } .catrow button { order:3; }
   }
-  .ask { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center; padding:24px;
-         background: rgba(0,0,0,.5); }
+  .ask { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center; background: rgba(0,0,0,.5);
+         padding: calc(16px + var(--sat)) calc(16px + var(--sar)) calc(16px + var(--sab)) calc(16px + var(--sal)); }
   .askbox { width:100%; max-width:420px; padding:24px; border-radius:16px; background: var(--card-background-color, #fff); box-shadow: 0 8px 32px rgba(0,0,0,.35); }
   .askbox.wide { max-width:560px; max-height:min(720px, 100%); display:flex; flex-direction:column; padding:20px; }
   .dhead { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; } .dhead h2 { margin:0; }
@@ -1329,7 +1464,7 @@ const STYLE = `
   .add .results { flex:1; min-height:120px; max-height:none; }
   .plus { font-size:24px; padding:0 8px; color: var(--primary-color); }
   @media (max-width: 600px) { .ask.add { padding:0; align-items:stretch; } .ask.add .askbox { max-width:none; max-height:none; border-radius:0;
-    padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)); } }
+    padding: calc(12px + var(--sat)) calc(12px + var(--sar)) calc(12px + var(--sab)) calc(12px + var(--sal)); } }
   .askbox:not(.wide) .row { justify-content:flex-end; margin:20px 0 0; }
   button.solid { background: var(--error-color, #db4437); color:#fff; border-color:transparent; }
   .tnode:hover { background: var(--secondary-background-color); }

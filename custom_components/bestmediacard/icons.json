@@ -1,0 +1,10 @@
+{
+  "services": {
+    "play": {
+      "service": "mdi:teddy-bear"
+    },
+    "extend_limit": {
+      "service": "mdi:timer-plus-outline"
+    }
+  }
+}

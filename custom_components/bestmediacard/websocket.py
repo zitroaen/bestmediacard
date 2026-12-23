@@ -177,6 +177,23 @@ async def ws_locks(hass, connection, msg) -> None:
     await _run(hass, connection, msg, get)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/time_left",
+        vol.Required("entity_id"): str,
+        vol.Optional("refs", default=list): [str],
+    }
+)
+@websocket_api.async_response
+async def ws_time_left(hass, connection, msg) -> None:
+    """Time left today for the running item, the categories and the visible tiles."""
+
+    async def get(m: Manager) -> dict[str, Any]:
+        return m.time_left(msg["entity_id"], msg["refs"])
+
+    await _run(hass, connection, msg, get)
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
 @callback
 def ws_subscribe(hass, connection, msg) -> None:
@@ -278,6 +295,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_chapters,
         ws_jump,
         ws_locks,
+        ws_time_left,
         ws_subscribe,
         ws_refresh,
         ws_config_get,

@@ -79,6 +79,7 @@ theme: auto                   # auto (folgt dem Betriebssystem) | light | dark |
 show_player_names: true       # Namen im Player-Schalter
 show_names: false             # Titel unter den Kacheln
 show_tile_artist: false       # Künstler unter den Kacheln
+show_time_left: true          # Restzeit bei Tageslimit (Balken im Player, ⏳ an Kategorien und Kacheln)
 group_by_category: true       # Kacheln nach Kategorien gruppieren (falls welche angelegt sind)
 show_now_playing: true        # Titel und Künstler im Player
 show_chapter_bar: true        # Kapitel-Leiste mit Fortschritt, Tippen springt zum Kapitel
@@ -177,7 +178,40 @@ In der Eltern-Ansicht lässt sich bei Einträgen, Ordnern, einzelnen Titeln auto
 - pausiert die laufende Wiedergabe sofort,
 - sind die Kacheln bis Mitternacht mit ⏳ gesperrt, und die Karte setzt den Inhalt nicht mehr fort.
 
-Gelten mehrere Limits, zählt das zuerst erreichte. Gezählt wird über alle Räume zusammen. Ein Ordner bleibt offen, wenn darin auch Einträge einer anderen Kategorie liegen. In der Sonos-App könnt ihr trotzdem weiterhören. Bei Kategorien mit Limit zeigt der Sensor „Hörzeit heute *Kategorie*“ `limit` und `remaining` als Attribute.
+Gelten mehrere Limits, zählt das zuerst erreichte. Gezählt wird über alle Räume zusammen. Ein Ordner bleibt offen, wenn darin auch Einträge einer anderen Kategorie liegen. In der Sonos-App könnt ihr trotzdem weiterhören. Unter *Einstellungen* lässt sich festlegen, dass das laufende Kapitel oder die ganze Folge noch zu Ende spielen darf. Bei Kategorien mit Limit zeigt der Sensor „Hörzeit heute *Kategorie*“ `limit` und `remaining` als Attribute.
+
+## Aktionen und Ereignisse
+
+```yaml
+# Kachel starten (Name, Pfad oder Ordner; ein Ordner startet die erste verfügbare Kachel)
+action: bestmediacard.play
+data:
+  entity_id: media_player.kinderzimmer
+  content: Hörspiele/Conni
+  shuffle: true          # zufällige Kachel aus dem Ordner
+  max_volume: 25         # optional, in Prozent
+  ignore_locks: false    # true = auch bei Sperre oder erreichtem Limit
+```
+
+```yaml
+# heute 15 Minuten mehr, für eine Kategorie, einen Inhalt (content) oder alles
+action: bestmediacard.extend_limit
+data:
+  minutes: 15
+  category: Hörspiele
+```
+
+Die Event-Entität „Wiedergabe“ unter dem Gerät *Kinder-Player* meldet `started`, `limit_reached` und `stopped`, mit `content`, `category`, `room` und `media_player` als Attributen. Dieselben Meldungen gibt es als Ereignisse `bestmediacard_started`, `bestmediacard_limit_reached` und `bestmediacard_stopped`:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: bestmediacard_limit_reached
+actions:
+  - action: notify.notify
+    data:
+      message: "{{ trigger.event.data.content }}: Zeit für heute ist um"
+```
 
 ## iPad als Kinder-Gerät einrichten
 

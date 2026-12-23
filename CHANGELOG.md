@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.19.0] - 2026-12-23
+
+### Neu
+- **Restzeit für Kinder:** Läuft etwas mit Tageslimit, zeigt der Player einen Balken mit ⏳, der von Grün nach Rot leer läuft. Kategorien und Kacheln mit Limit zeigen die verbleibenden Minuten. Abschaltbar mit `show_time_left: false`.
+- **Folge zu Ende hören:** In den Einstellungen der Eltern-Ansicht wählbar, was beim Erreichen des Tageslimits passiert: sofort stoppen (Standard), laufendes Kapitel oder ganze Folge zu Ende spielen, höchstens eine einstellbare Zeit länger.
+- **Kategorien als farbige Flächen:** Jede Kategorie umschließt ihre Kacheln mit einer eigenen Farbe, die Überschrift bleibt beim Scrollen stehen. Die Farbe ist im Tab „Kategorien“ wählbar.
+- **Nichts anderes nach dem Ende:** Music Assistant hängt mit „Don't stop the music“ nach dem letzten Kapitel ähnliche Titel an. Für alles, was über die Karte startet, wird das abgeschaltet und wieder eingeschaltet, sobald ihr auf dem Player etwas anderes hört. In den Einstellungen abschaltbar.
+- **Aktionen:** `bestmediacard.play` startet eine Kachel, `bestmediacard.extend_limit` gibt heute mehr Zeit
+- **Ereignisse:** Event-Entität „Wiedergabe“ sowie `bestmediacard_started`, `bestmediacard_limit_reached` und `bestmediacard_stopped`
+- **Mehrfachauswahl** in der Eltern-Ansicht: Kategorie setzen, verschieben, aus- und einblenden, löschen
+
+### Behoben
+- **iPhone:** Knöpfe lagen hinter Batterieanzeige und Querbalken. Home Assistant hält seit 2026.8 selbst Abstand, zusammen mit unserem wurde die Eltern-Ansicht zu hoch. Die Karte misst jetzt ihre Höhe und endet über dem Querbalken.
+- **Animationen:** Fliegende Cover bleiben innerhalb des Ordnerbereichs, statt über Player und Kopfzeile zu liegen. Ihre Reihenfolge übereinander bleibt gleich, und sie landen genau auf dem Stapel. Beim Zurückgehen in einen Ordner ist dessen Inhalt sofort da.
+- Hörzeiten wurden während längerer Wiedergabe erst beim Pausieren gespeichert
+- Das optionale regelmäßige Prüfen von Playlists lief mit neueren Home-Assistant-Versionen nicht
+
 ## [0.18.0] - 2026-12-23
 
 ### Neu
