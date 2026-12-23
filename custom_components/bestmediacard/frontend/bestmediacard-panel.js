@@ -57,6 +57,8 @@ class BestMediaCardPanel extends HTMLElement {
     this._results = [];
     this._preview = null;
     this._msg = "";
+    this._groupBy = "folder"; // tree: "folder" | "category"
+    this._ask = null; // open confirmation {title, text, yes}
   }
 
   set hass(hass) {
@@ -74,7 +76,30 @@ class BestMediaCardPanel extends HTMLElement {
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
     this.shadowRoot.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && e.target.id === "q") this._search();
+      if (e.key === "Escape" && this._ask) this._closeAsk();
     });
+    // typing enables "Speichern" right away, not only after leaving the field
+    this.shadowRoot.addEventListener("input", (e) => {
+      const d = e.target.dataset;
+      if (d.field || d.set || d.of || d.wf || d.cf) this._touch();
+    });
+    // Leaving a text field fires "change" between press and release of the next tap. Rendering
+    // there would replace the tapped button and swallow the click, so wait until it is through.
+    const press = () => {
+      clearTimeout(this._pressTimer);
+      this._pressing = true;
+      this._pressTimer = setTimeout(release, 3000); // never get stuck
+    };
+    const release = () => {
+      clearTimeout(this._pressTimer);
+      this._pressTimer = setTimeout(() => {
+        this._pressing = false;
+        if (this._renderPending) this._render();
+      }, 60);
+    };
+    this.shadowRoot.addEventListener("pointerdown", press);
+    this.shadowRoot.addEventListener("mousedown", press);
+    for (const type of ["mouseup", "pointercancel", "pointerup"]) this.shadowRoot.addEventListener(type, release);
     await this._reload();
   }
 
@@ -82,6 +107,7 @@ class BestMediaCardPanel extends HTMLElement {
     try {
       const res = await this._hass.callWS({ type: "bestmediacard/config/get" });
       this._cfg = res.config;
+      this._usage = res.usage || {};
       this._dirty = false;
     } catch (err) {
       this._msg = `Fehler beim Laden: ${err.message || err}`;
@@ -113,23 +139,34 @@ class BestMediaCardPanel extends HTMLElement {
   _touch() {
     this._dirty = true;
     this._msg = "";
+    const save = this.shadowRoot.querySelector('[data-act="save"]');
+    if (save) save.disabled = false;
   }
 
   /* ------------------------------------------------------------ render */
 
+  /** Render after a field changed: not in the middle of a tap (see _init). */
+  _renderSoon() {
+    if (this._pressing) this._renderPending = true;
+    else this._render();
+  }
+
   _render() {
+    this._renderPending = false;
     if (!this._cfg) {
       this.shadowRoot.innerHTML = `<div style="padding:24px">${esc(this._msg || "Lade …")}</div>`;
       return;
     }
     const tabs = [
       ["content", "Inhalte"],
+      ["categories", "Kategorien"],
       ["settings", "Einstellungen"],
     ]
       .map(([k, l]) => `<button class="tab ${this._tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">${l}</button>`)
       .join("");
     let body = "";
     if (this._tab === "content") body = this._renderContent();
+    if (this._tab === "categories") body = this._renderCategories();
     if (this._tab === "settings") body = this._renderSettings();
 
     this.shadowRoot.innerHTML = `
@@ -141,7 +178,15 @@ class BestMediaCardPanel extends HTMLElement {
         <span class="msg">${esc(this._msg)}</span>
         <button class="primary" data-act="save" ${this._dirty ? "" : "disabled"}>Speichern</button>
       </div>
-      <div class="body">${body}</div>`;
+      <div class="body">${body}</div>
+      ${
+        this._ask
+          ? `<div class="ask" data-act="ask-no"><div class="askbox" role="alertdialog" aria-modal="true" data-act="noop">
+              <h2>${esc(this._ask.title)}</h2><p>${esc(this._ask.text)}</p>
+              <div class="row"><button data-act="ask-no">Abbrechen</button>
+              <button class="danger solid" data-act="ask-yes">Löschen</button></div></div></div>`
+          : ""
+      }`;
     const menu = this.shadowRoot.querySelector("ha-menu-button");
     if (menu) {
       menu.hass = this._hass;
@@ -153,15 +198,103 @@ class BestMediaCardPanel extends HTMLElement {
     return this._children(parent)
       .map((n) => {
         const ico = n.type === "folder" ? (n.source?.type && n.source.type !== "manual" ? "🔄" : "📁") : "🎵";
-        const row = `<div class="tnode ${n.id === this._sel ? "sel" : ""} ${n.hidden ? "hid" : ""}"
-          style="padding-left:${12 + depth * 20}px" data-act="select" data-id="${n.id}">
-          ${ico} ${esc(n.name || "(ohne Namen)")}${n.hidden ? " · ausgeblendet" : ""}${
-            n.schedule && n.schedule.enabled ? (scheduleLocked(n.schedule) ? " 🌙" : " ⏰") : ""
-          }</div>`;
+        const row = this._renderRow(n, ico, depth);
         const kids = n.type === "folder" && (!n.source || n.source.type === "manual") ? this._renderTree(n.id, depth + 1) : "";
         return row + kids;
       })
       .join("");
+  }
+
+  _renderRow(n, ico, depth, extra = "") {
+    const cat = this._groupBy === "folder" && this._cat(n.category);
+    return `<div class="tnode ${n.id === this._sel ? "sel" : ""} ${n.hidden ? "hid" : ""}"
+      style="padding-left:${12 + depth * 20}px" data-act="select" data-id="${esc(n.id)}">
+      <span class="tname">${ico} ${esc(n.name || "(ohne Namen)")}${n.hidden ? " · ausgeblendet" : ""}${
+        n.schedule && n.schedule.enabled ? (scheduleLocked(n.schedule) ? " 🌙" : " ⏰") : ""
+      }${cat ? `<small> · ${esc(this._catLabel(cat))}</small>` : ""}${extra ? `<small> · ${esc(extra)}</small>` : ""}</span>
+      ${n.id === this._sel ? '<button class="trash" data-act="delete" aria-label="Löschen" title="Löschen">🗑</button>' : ""}</div>`;
+  }
+
+  /** Everything that can be played, grouped by category (own one or inherited from the folder). */
+  _renderByCategory() {
+    const isDyn = (n) => n.type === "folder" && n.source && n.source.type !== "manual";
+    const nodes = this._cfg.nodes.filter((n) => n.type === "media" || isDyn(n));
+    const known = this._cfg.categories || [];
+    return [...known, { id: "", name: "Ohne Kategorie", emoji: "" }]
+      .map((c) => {
+        const rows = nodes
+          .filter((n) => this._effectiveCat(n) === c.id)
+          .map((n) => this._renderRow(n, isDyn(n) ? "🔄" : "🎵", 1, (n.parent && this._node(n.parent)?.name) || ""))
+          .join("");
+        if (!rows && !c.id) return "";
+        return `<div class="tgroup">${esc(this._catLabel(c))}</div>${rows || '<p class="hint">Noch nichts zugeordnet.</p>'}`;
+      })
+      .join("");
+  }
+
+  _cat(id) {
+    return id ? (this._cfg.categories || []).find((c) => c.id === id) : undefined;
+  }
+
+  _catLabel(c) {
+    return `${c.emoji ? c.emoji + " " : ""}${c.name || "Ohne Namen"}`;
+  }
+
+  /** Same rule as the backend: own category, otherwise the one of the nearest folder above. */
+  _effectiveCat(n) {
+    const seen = new Set();
+    while (n && !seen.has(n.id)) {
+      seen.add(n.id);
+      if (this._cat(n.category)) return n.category;
+      n = n.parent ? this._node(n.parent) : null;
+    }
+    return "";
+  }
+
+  /** Category dropdown; `inherited` = category id that applies when nothing is chosen. */
+  _renderCatSelect(value, inherited, attrs) {
+    const cats = this._cfg.categories || [];
+    if (!cats.length)
+      return `<label>Kategorie</label><p class="hint">Lege zuerst im Tab „Kategorien“ welche an.</p>`;
+    const inh = this._cat(inherited);
+    return `<label>Kategorie</label><select ${attrs}>
+      <option value="">${inh ? `Wie der Ordner (${esc(this._catLabel(inh))})` : "Keine"}</option>
+      ${cats.map((c) => `<option value="${esc(c.id)}" ${c.id === value ? "selected" : ""}>${esc(this._catLabel(c))}</option>`).join("")}
+    </select>`;
+  }
+
+  /** Minutes per day until playback stops and the content is locked until midnight. */
+  _renderLimit(limit, usedSeconds, attrs, what) {
+    const used = Math.round((usedSeconds || 0) / 60);
+    return `<label>Tageslimit in Minuten (leer = kein Limit)</label>
+      <input type="number" inputmode="numeric" min="0" max="1440" step="5" ${attrs} value="${limit || ""}" placeholder="kein Limit">
+      <p class="hint">${limit ? `Heute gehört: ${used} von ${limit} Min. ` : ""}Danach stoppt die Wiedergabe und ${what} ist bis Mitternacht mit ⏳ gesperrt.</p>`;
+  }
+
+  _renderCategories() {
+    const cats = this._cfg.categories || [];
+    const rows = cats
+      .map((c, i) => {
+        const count = this._cfg.nodes.filter((n) => n.category === c.id).length;
+        return `<div class="catrow">
+          <input class="emo" data-cf="emoji" data-i="${i}" value="${esc(c.emoji)}" placeholder="🎧" aria-label="Emoji" maxlength="16">
+          <input data-cf="name" data-i="${i}" value="${esc(c.name)}" placeholder="z. B. Hörspiele" aria-label="Name">
+          <label class="lim">Limit <input type="number" inputmode="numeric" min="0" max="1440" step="5" data-cf="limit" data-i="${i}"
+            value="${c.limit || ""}" placeholder="–" aria-label="Tageslimit in Minuten"> Min./Tag</label>
+          <small>${count} zugeordnet${c.limit ? ` · heute ${Math.round((this._usage?.categories?.[c.id] || 0) / 60)} Min.` : ""}</small>
+          <button data-act="cat-move" data-i="${i}" data-dir="-1" aria-label="Nach oben" ${i ? "" : "disabled"}>↑</button>
+          <button data-act="cat-move" data-i="${i}" data-dir="1" aria-label="Nach unten" ${i < cats.length - 1 ? "" : "disabled"}>↓</button>
+          <button class="danger" data-act="cat-del" data-i="${i}" aria-label="Kategorie löschen">✕</button></div>`;
+      })
+      .join("");
+    return `<div class="panel"><h2>Kategorien</h2>
+      <p class="hint">Die Karte gruppiert die Kacheln danach, in dieser Reihenfolge. Zuordnen kannst du sie bei jedem
+      Ordner und Eintrag. Ein Ordner gibt seine Kategorie an alles darin weiter. Für jede Kategorie gibt es außerdem
+      einen Sensor mit der Hörzeit von heute.</p>
+      <p class="hint">Limit: Ist die Zeit für heute aufgebraucht, stoppt die Wiedergabe und alles in der Kategorie ist
+      bis Mitternacht mit ⏳ gesperrt. Leer = kein Limit.</p>
+      ${rows}
+      <button data-act="cat-add">+ Kategorie</button></div>`;
   }
 
   _renderContent() {
@@ -173,8 +306,18 @@ class BestMediaCardPanel extends HTMLElement {
             <button data-act="add" data-type="folder">+ Ordner</button>
             <button data-act="add" data-type="media">+ Eintrag</button>
           </div>
+          ${
+            (this._cfg.categories || []).length
+              ? `<div class="chips"><button class="chip ${this._groupBy === "folder" ? "on" : ""}" data-act="group" data-by="folder">Nach Ordnern</button>
+                 <button class="chip ${this._groupBy === "category" ? "on" : ""}" data-act="group" data-by="category">Nach Kategorien</button></div>`
+              : ""
+          }
           <div class="tnode ${this._sel === null ? "sel" : ""}" data-act="select" data-id="">🏠 Startseite</div>
-          ${this._renderTree(null, 1) || '<p class="hint">Noch leer – lege einen Ordner oder Eintrag an.</p>'}
+          ${
+            this._groupBy === "category" && (this._cfg.categories || []).length
+              ? this._renderByCategory()
+              : this._renderTree(null, 1) || '<p class="hint">Noch leer – lege einen Ordner oder Eintrag an.</p>'
+          }
         </div>
         <div class="panel editor">${sel ? this._renderEditor(sel) : this._renderRootHint()}</div>
       </div>`;
@@ -256,6 +399,8 @@ class BestMediaCardPanel extends HTMLElement {
       <input data-of="name" data-ovr="${esc(uri)}" value="${esc(ov.name)}" placeholder="${esc(item.name)}">
       <label>Anderes Bild (leer = Cover aus der Quelle)</label>
       <input data-of="image" data-ovr="${esc(uri)}" value="${esc(ov.image)}" placeholder="/local/kinder/bild.png">
+      ${this._renderCatSelect(ov.category, this._effectiveCat(n), `data-of="category" data-ovr="${esc(uri)}"`)}
+      ${this._renderLimit(ov.limit, this._usage?.nodes?.[`${n.id}::${uri}`], `data-of="limit" data-ovr="${esc(uri)}"`, "der Eintrag")}
       ${this._renderSchedule(ov.schedule, uri)}
       <div class="row actions"><button class="danger" data-act="ovr-reset" data-uri="${esc(uri)}">Anpassung entfernen</button></div>
     </div>`;
@@ -324,6 +469,8 @@ class BestMediaCardPanel extends HTMLElement {
           : `<label>URI</label><input data-field="uri" value="${esc(n.uri)}" placeholder="spotify:album:… / library://album/12 / https://open.spotify.com/…">
              ${searchBox}`
       }
+      ${this._renderCatSelect(n.category, this._effectiveCat(n.parent ? this._node(n.parent) : null), 'data-field="category"')}
+      ${this._renderLimit(n.limit, this._usage?.nodes?.[n.id], 'data-field="limit"', isFolder ? "der ganze Ordner" : "der Eintrag")}
       <label>Fortsetzen</label>${this._select("resume", "resume", n.resume || "inherit", RESUME_LABEL)}
       <label class="cb"><input type="checkbox" data-field="hidden" ${n.hidden ? "checked" : ""}> Dauerhaft ausblenden</label>
       ${this._renderSchedule(n.schedule)}
@@ -394,6 +541,7 @@ class BestMediaCardPanel extends HTMLElement {
           hidden: false,
           resume: "inherit",
           uri: "",
+          category: "",
           source: { type: "manual", uri: "", sort: "natural" },
           excluded: [],
         };
@@ -415,15 +563,61 @@ class BestMediaCardPanel extends HTMLElement {
         break;
       }
       case "delete": {
-        if (!sel || !window.confirm(`„${sel.name || "Eintrag"}“ inkl. Inhalt löschen?`)) return;
-        const drop = new Set([sel.id]);
-        let grew = true;
-        while (grew) {
-          grew = false;
-          for (const n of this._cfg.nodes) if (!drop.has(n.id) && drop.has(n.parent)) (drop.add(n.id), (grew = true));
+        if (!sel) return;
+        const drop = this._withChildren(sel.id);
+        const inside = drop.size - 1;
+        // own dialog: window.confirm() is silently answered with "no" where the browser blocks it
+        this._ask = {
+          title: `„${sel.name || "Eintrag"}“ löschen?`,
+          text:
+            (inside ? `${inside === 1 ? "Ein Eintrag" : `${inside} Einträge`} darin ${inside === 1 ? "wird" : "werden"} mit gelöscht. ` : "") +
+            "Das wird sofort gespeichert" +
+            (this._dirty ? ", zusammen mit deinen anderen Änderungen." : "."),
+          yes: () => {
+            this._cfg.nodes = this._cfg.nodes.filter((n) => !drop.has(n.id));
+            this._sel = sel.parent ?? null;
+            this._results = [];
+            this._ovrUri = null;
+            this._touch();
+            this._save("Gelöscht ✓");
+          },
+        };
+        this._render();
+        this.shadowRoot.querySelector('.askbox [data-act="ask-no"]')?.focus();
+        return;
+      }
+      case "ask-no":
+        this._ask = null;
+        break;
+      case "ask-yes": {
+        const yes = this._ask?.yes;
+        this._ask = null;
+        yes?.();
+        break;
+      }
+      case "group":
+        this._groupBy = el.dataset.by;
+        break;
+      case "cat-add":
+        this._cfg.categories = [...(this._cfg.categories || []), { id: uid(), name: "", emoji: "" }];
+        this._touch();
+        this._render();
+        [...this.shadowRoot.querySelectorAll('[data-cf="name"]')].pop()?.focus();
+        return;
+      case "cat-move": {
+        const cats = this._cfg.categories;
+        const i = Number(el.dataset.i), j = i + Number(el.dataset.dir);
+        if (j < 0 || j >= cats.length) return;
+        [cats[i], cats[j]] = [cats[j], cats[i]];
+        this._touch();
+        break;
+      }
+      case "cat-del": {
+        const [gone] = this._cfg.categories.splice(Number(el.dataset.i), 1);
+        for (const n of this._cfg.nodes) {
+          if (n.category === gone.id) n.category = "";
+          for (const o of Object.values(n.overrides || {})) if (o.category === gone.id) o.category = "";
         }
-        this._cfg.nodes = this._cfg.nodes.filter((n) => !drop.has(n.id));
-        this._sel = sel.parent ?? null;
         this._touch();
         break;
       }
@@ -512,9 +706,27 @@ class BestMediaCardPanel extends HTMLElement {
     this._render();
   }
 
+  /** Ids of a node and everything below it. */
+  _withChildren(id) {
+    const ids = new Set([id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const n of this._cfg.nodes) if (!ids.has(n.id) && ids.has(n.parent)) (ids.add(n.id), (grew = true));
+    }
+    return ids;
+  }
+
+  _closeAsk() {
+    this._ask = null;
+    this._render();
+  }
+
   _onChange(e) {
     const t = e.target;
-    const value = t.type === "checkbox" ? t.checked : t.value;
+    let value = t.type === "checkbox" ? t.checked : t.value;
+    if ((t.dataset.cf || t.dataset.of || t.dataset.field) === "limit")
+      value = Math.min(1440, Math.max(0, Math.round(Number(value)) || 0));
     if (t.dataset.set) {
       this._cfg.settings = this._cfg.settings || {};
       const key = t.dataset.set;
@@ -522,6 +734,8 @@ class BestMediaCardPanel extends HTMLElement {
       if (key === "volume_step") val = Number(value) / 100;
       else if (t.type === "range" || t.type === "number") val = Number(value);
       this._cfg.settings[key] = val;
+    } else if (t.dataset.cf) {
+      this._cfg.categories[Number(t.dataset.i)][t.dataset.cf] = typeof value === "string" ? value.trim() : value;
     } else if ((t.dataset.sf || t.dataset.wf || t.dataset.of) && this._sel) {
       const node = this._node(this._sel);
       const target = this._schedTarget(node, t.dataset.ovr);
@@ -544,7 +758,7 @@ class BestMediaCardPanel extends HTMLElement {
       return;
     }
     this._touch();
-    this._render();
+    this._renderSoon();
   }
 
   async _search() {
@@ -591,11 +805,11 @@ class BestMediaCardPanel extends HTMLElement {
     this._render();
   }
 
-  async _save() {
+  async _save(done = "Gespeichert ✓") {
     try {
       this._cfg = await this._hass.callWS({ type: "bestmediacard/config/save", config: this._cfg });
       this._dirty = false;
-      this._msg = "Gespeichert ✓";
+      this._msg = done;
     } catch (err) {
       this._msg = `Speichern fehlgeschlagen: ${err.message || err}`;
     }
@@ -624,7 +838,25 @@ const STYLE = `
   .panel { background: var(--card-background-color); border-radius: var(--ha-card-border-radius, 12px); padding:16px;
            box-shadow: var(--ha-card-box-shadow, 0 2px 2px rgba(0,0,0,.14)); }
   .tree { display:flex; flex-direction:column; gap:2px; }
-  .tnode { padding:8px 12px; border-radius:8px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tnode { padding:8px 12px; border-radius:8px; cursor:pointer; display:flex; align-items:center; gap:8px; }
+  .tname { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tname small { opacity:.75; }
+  .trash { flex:none; border:none; padding:2px 10px; margin:-4px -6px -4px 0; font-size:18px; min-height:36px; min-width:40px; }
+  .tgroup { font-weight:600; font-size:14px; margin:14px 0 2px; padding:0 12px; }
+  .catrow { display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+  .catrow input { flex:1 1 160px; width:auto; } .catrow input.emo { flex:0 0 64px; width:64px; min-width:0; text-align:center; }
+  .catrow .lim { display:flex; align-items:center; gap:6px; margin:0; white-space:nowrap; }
+  .catrow .lim input { flex:0 0 76px; width:76px; }
+  .catrow small { color: var(--secondary-text-color); }
+  @media (max-width: 800px) {
+    .catrow { padding-bottom:12px; margin-bottom:12px; border-bottom:1px solid var(--divider-color); }
+    .catrow .lim { flex:1 0 100%; order:1; } .catrow small { flex:1; order:2; } .catrow button { order:3; }
+  }
+  .ask { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center; padding:24px;
+         background: rgba(0,0,0,.5); }
+  .askbox { width:100%; max-width:420px; padding:24px; border-radius:16px; background: var(--card-background-color, #fff); box-shadow: 0 8px 32px rgba(0,0,0,.35); }
+  .askbox .row { justify-content:flex-end; margin:20px 0 0; }
+  button.solid { background: var(--error-color, #db4437); color:#fff; border-color:transparent; }
   .tnode:hover { background: var(--secondary-background-color); }
   .tnode.sel { background: var(--primary-color); color: var(--text-primary-color, #fff); }
   .tnode.hid { opacity:.5; }

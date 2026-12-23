@@ -14,6 +14,9 @@ Ein kinderfreundlicher Player für Home Assistant: Hörbücher, Hörspiele und L
 - **Lautstärke-Limit pro Player:** gilt nur für Bedienung über die Karte. Ist ein Player lauter eingestellt, wird er bei der nächsten Aktion auf der Karte (Start, Pause, Weiter, Lauter/Leiser) auf das Limit gesetzt. Was ihr in der Sonos-App oder am Gerät macht, bleibt unberührt.
 - **Sperre per Schalter:** Steuerung über die Karte vorübergehend für einzelne Räume oder komplett sperren, z. B. wenn Besuch da ist. Als Schalter-Entitäten in Home Assistant, also auch fürs Dashboard und für Automationen.
 - **Zeitsteuerung:** Ordner und einzelne Einträge (auch in automatischen Ordnern) zu festen Zeiten sperren: ausblenden oder ausgegraut mit Mond 🌙, Schloss 🔒 oder Sanduhr ⏳ anzeigen, optional die laufende Wiedergabe anhalten
+- **Kategorien:** Kacheln nach eigenen Kategorien gruppieren, z. B. 🎧 Hörspiele und 🎵 Musik
+- **Tageslimit:** Minuten pro Tag für Einträge, Ordner oder Kategorien, danach stoppt die Wiedergabe und der Inhalt ist bis Mitternacht gesperrt
+- **Statistik:** Hörzeiten, zuletzt gehört und Lieblingstitel als Sensoren
 - **Ordner als Pop-up** mit Bilder-Pfad (Haus › Ordner › Unterordner) und großem Zurück-Pfeil, Tipp daneben schließt
 - **Kapitel:** Leiste mit einem Segment pro Kapitel samt Fortschritt und „3/9“ am Cover, Tipp springt dorthin. Optional zusätzlich eine Liste mit Kapitelnamen.
 - **Cover-Großansicht:** Tipp auf das Cover in der Player-Leiste zeigt es bildschirmfüllend
@@ -46,9 +49,10 @@ Seitenleiste → **Kinder-Player**:
   - *Album:* jeder Titel wird eine Kachel
 
   Über *Vorschau laden* blendet ihr einzelne Folgen aus.
+- **Kategorien:** anlegen, sortieren und dann bei Ordnern und Einträgen zuordnen. Ein Ordner gibt seine Kategorie an alles darin weiter.
 - **Einstellungen:** Standard fürs Fortsetzen
 
-Am Ende auf **Speichern** tippen.
+Am Ende auf **Speichern** tippen. Nur Löschen wird nach der Rückfrage sofort gespeichert.
 
 ## Karte
 
@@ -74,6 +78,7 @@ theme: auto                   # auto (folgt dem Betriebssystem) | light | dark |
 show_player_names: true       # Namen im Player-Schalter
 show_names: false             # Titel unter den Kacheln
 show_tile_artist: false       # Künstler unter den Kacheln
+group_by_category: true       # Kacheln nach Kategorien gruppieren (falls welche angelegt sind)
 show_now_playing: true        # Titel und Künstler im Player
 show_chapter_bar: true        # Kapitel-Leiste mit Fortschritt, Tippen springt zum Kapitel
 show_chapters: true           # Kapitel-Knopf (Liste mit Kapitelnamen)
@@ -144,6 +149,32 @@ cards:
 
 Die Entitäts-IDs hängen von den Namen eurer Player ab. Ihr findet sie unter *Einstellungen → Geräte & Dienste → Best Media Card → Kinder-Player*. Schalter für Player, die ihr nicht braucht, könnt ihr dort deaktivieren.
 
+## Statistik
+
+Unter dem Gerät **Kinder-Player** gibt es diese Sensoren:
+
+| Sensor | Inhalt |
+| --- | --- |
+| Hörzeit heute | Minuten, beginnt um Mitternacht bei 0 |
+| Hörzeit heute *Kategorie* | je Kategorie einer |
+| Hörzeit heute *Raum* | je Raum einer, sobald dort zum ersten Mal etwas über die Karte lief |
+| Hörzeit letzte 7 Tage | Summe, einzelne Tage im Attribut `days` |
+| Hörzeit insgesamt | alles seit Einführung der Statistik, je Kategorie im Attribut `categories` |
+| Gestartet heute | Anzahl |
+| Zuletzt gehört | Titel, dazu Kategorie, Raum und Uhrzeit als Attribute |
+| Lieblingstitel | meiste Hörzeit in 30 Tagen, Top 10 im Attribut `top` |
+
+Gezählt wird nur, was über die Karte gestartet wurde, und nur solange es spielt. Startet ihr in der Sonos-App etwas anderes, zählt das nicht. Wochen- und Monatsverläufe baut Home Assistant aus „Hörzeit heute“ selbst (Statistik-Diagramm, Typ *Änderung*). Nach 90 Tagen löscht die Integration ihre Tagesdaten.
+
+## Tageslimit
+
+In der Eltern-Ansicht lässt sich bei Einträgen, Ordnern, einzelnen Titeln automatischer Ordner und Kategorien ein Limit in Minuten pro Tag eintragen. Ist es aufgebraucht:
+
+- pausiert die laufende Wiedergabe sofort,
+- sind die Kacheln bis Mitternacht mit ⏳ gesperrt, und die Karte setzt den Inhalt nicht mehr fort.
+
+Gelten mehrere Limits, zählt das zuerst erreichte. Gezählt wird über alle Räume zusammen. Ein Ordner bleibt offen, wenn darin auch Einträge einer anderen Kategorie liegen. In der Sonos-App könnt ihr trotzdem weiterhören. Bei Kategorien mit Limit zeigt der Sensor „Hörzeit heute *Kategorie*“ `limit` und `remaining` als Attribute.
+
 ## iPad als Kinder-Gerät einrichten
 
 1. In HA einen eigenen **Nicht-Admin-Benutzer** anlegen (z. B. „Kinder-iPad“). Die Karte funktioniert ohne Admin-Rechte, die Eltern-Ansicht nicht.
@@ -155,7 +186,7 @@ Die Entitäts-IDs hängen von den Namen eurer Player ab. Ihr findet sie unter *E
 ## Hinweise
 
 - Cover-Bilder werden über Home Assistant ausgeliefert (signierte URLs). Sie laden deshalb auch über HTTPS bzw. Nabu Casa ohne Mixed-Content-Probleme.
-- Konfiguration, Fortsetzen-Positionen und Sperren liegen in `.storage/bestmediacard.*`.
+- Konfiguration, Fortsetzen-Positionen, Sperren und Statistik liegen in `.storage/bestmediacard.*`.
 - Wenn das Kind über euer Spotify-Konto hört, landet das in euren Empfehlungen. Ein eigenes Konto im Family-Abo verhindert das.
 
 ## Versionen

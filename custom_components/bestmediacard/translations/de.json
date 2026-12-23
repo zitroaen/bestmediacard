@@ -17,6 +17,26 @@
       "lock_all": {
         "name": "Sperre alle Räume"
       }
+    },
+    "sensor": {
+      "listened_today": {
+        "name": "Hörzeit heute"
+      },
+      "listened_week": {
+        "name": "Hörzeit letzte 7 Tage"
+      },
+      "listened_total": {
+        "name": "Hörzeit insgesamt"
+      },
+      "starts_today": {
+        "name": "Gestartet heute"
+      },
+      "last_played": {
+        "name": "Zuletzt gehört"
+      },
+      "favourite": {
+        "name": "Lieblingstitel"
+      }
     }
   }
 }
