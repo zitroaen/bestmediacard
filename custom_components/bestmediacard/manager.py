@@ -6,6 +6,7 @@ import asyncio
 import copy
 import hashlib
 import logging
+import random
 import re
 import time
 from collections.abc import Callable
@@ -35,6 +36,8 @@ from .tracker import ListeningTracker
 from .const import (
     DEFAULT_SETTINGS,
     IMAGE_URL,
+    DOMAIN,
+    LIMIT_ENDS,
     LOCKS_STORAGE_KEY,
     MA_DOMAIN,
     NODE_FOLDER,
@@ -161,6 +164,8 @@ CATEGORY_SCHEMA = vol.Schema(
         vol.Required("id"): str,
         vol.Optional("name", default=""): str,
         vol.Optional("emoji", default=""): str,
+        # "#rrggbb", "" = automatic
+        vol.Optional("color", default=""): vol.All(str, vol.Match(r"^(#[0-9a-fA-F]{6})?$")),
     },
     extra=vol.REMOVE_EXTRA,
 )
@@ -193,6 +198,13 @@ SETTINGS_SCHEMA = vol.Schema(
     {
         vol.Optional("default_resume", default=False): bool,
         vol.Optional("_v", default=2): vol.Coerce(int),
+        vol.Optional("limit_end", default="now"): vol.In(LIMIT_ENDS),
+        # nothing else after the end (switches off "Don't stop the music" of Music Assistant)
+        vol.Optional("no_autoplay", default=True): bool,
+        # finishing the chapter / episode may take at most this many minutes longer
+        vol.Optional("limit_extra", default=30): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=180)
+        ),
         # optional polling; by default sources are only checked when a folder is opened
         vol.Optional("playlist_refresh_seconds", default=0): vol.All(
             vol.Coerce(int), vol.Any(0, vol.Range(min=30, max=3600))
@@ -281,6 +293,7 @@ class Manager:
         self._bg_refresh: set[str] = set()
         self._unsub_boundary = None
         self._listeners: set[Callable[[dict[str, Any]], None]] = set()
+        self._event_listeners: set[Callable[[str, dict[str, Any]], None]] = set()
         self._refreshing = False
         self.tracker = ListeningTracker(hass, self)
 
@@ -403,14 +416,14 @@ class Manager:
         if minutes > 0:
             self._unsub_refresh = async_track_time_interval(
                 self.hass,
-                lambda _now: self._refresh_bg(None),
+                callback(lambda _now: self._refresh_bg(None)),
                 timedelta(minutes=minutes),
             )
         seconds = int(self.settings.get("playlist_refresh_seconds") or 0)
         if seconds > 0:
             self._unsub_refresh_pl = async_track_time_interval(
                 self.hass,
-                lambda _now: self._refresh_bg({SOURCE_PLAYLIST}),
+                callback(lambda _now: self._refresh_bg({SOURCE_PLAYLIST})),
                 timedelta(seconds=seconds),
             )
         self._subscribe_mass_events()
@@ -868,21 +881,93 @@ class Manager:
             (int(c.get("limit") or 0) for c in self.config["categories"] if c["id"] == category_id), 0
         )
 
-    def limit_left(self, ref: str, with_category: bool = True) -> float | None:
-        """Seconds left today (0 = used up), None without any limit."""
-        stats, today = self.tracker.stats, dt_util.now().date()
-        left = [
-            limit * 60 - stats.part("nodes", key, today)
-            for key in self._limit_keys(ref)
-            if (limit := self._limit_of(key))
-        ]
+    def limit_state(self, ref: str, with_category: bool = True) -> tuple[float, float] | None:
+        """(seconds left today, seconds allowed today) of the limit that runs out first."""
+        tracker, today = self.tracker, dt_util.now().date()
+        everything = tracker.stats.part("bonus", "*", today)
+        found: list[tuple[float, float]] = []
+
+        def add(kind: str, key: str, minutes: int, bonus_key: str) -> None:
+            total = minutes * 60 + everything + tracker.stats.part("bonus", bonus_key, today)
+            used = tracker.stats.part(kind, key, today) + tracker.pending(kind, key)
+            left = total - used
+            found.append((left if left > 0.5 else 0, total))
+
+        for key in self._limit_keys(ref):
+            if limit := self._limit_of(key):
+                add("nodes", key, limit, key)
         node_id, _, uri = ref.partition(REF_SEP)
         category = self._category(node_id, uri or None) if with_category else ""
         if category and (limit := self.category_limit(category)):
-            left.append(limit * 60 - stats.part("categories", category, today))
-        if not left:
-            return None
-        return min(left) if min(left) > 0.5 else 0
+            add("categories", category, limit, f"cat:{category}")
+        return min(found) if found else None
+
+    def limit_left(self, ref: str, with_category: bool = True) -> float | None:
+        """Seconds left today (0 = used up), None without any limit."""
+        state = self.limit_state(ref, with_category)
+        return state[0] if state else None
+
+    def limit_end(self, uri: str) -> str:
+        """now / chapter / episode; a playlist has no episode, there the running song counts."""
+        mode = self.settings.get("limit_end", "now")
+        if mode == "episode" and re.search(r"[:/](playlist|artist|radio)[:/]", uri):
+            return "chapter"
+        return mode
+
+    @property
+    def limit_extra(self) -> float:
+        return float(self.settings.get("limit_extra") or 30) * 60
+
+    def time_left(self, entity_id: str, refs: list[str]) -> dict[str, Any]:
+        """What the card shows: time left for the running item, the categories and the tiles."""
+        current = None
+        ref = self.tracker.current_ref(entity_id)
+        if ref and not self.tracker.is_free(entity_id) and (state := self.limit_state(ref)):
+            current = {
+                "left": round(state[0]),
+                "total": round(state[1]),
+                "ending": self.tracker.is_ending(entity_id),
+            }
+        today, stats = dt_util.now().date(), self.tracker.stats
+        everything = stats.part("bonus", "*", today)
+        categories = {}
+        for cat in self.config["categories"]:
+            if limit := int(cat.get("limit") or 0):
+                key = cat["id"]
+                used = stats.part("categories", key, today) + self.tracker.pending("categories", key)
+                total = limit * 60 + everything + stats.part("bonus", f"cat:{key}", today)
+                categories[key] = max(0, round(total - used))
+        tiles = {r: self.limit_left(r, False) for r in refs}
+        return {
+            "current": current,
+            "categories": categories,
+            "tiles": {r: round(left) for r, left in tiles.items() if left is not None},
+        }
+
+    def _has_limits(self) -> bool:
+        items = [*self.config["categories"], *self.config["nodes"]]
+        items += [o for n in self.config["nodes"] for o in n["overrides"].values()]
+        return any(i.get("limit") for i in items)
+
+    @callback
+    def async_time_changed(self) -> None:
+        """Cards refresh the time left (at most once a minute while something plays)."""
+        if self._has_limits():
+            self._notify("time")
+
+    @callback
+    def async_extend_limit(self, seconds: float, content: str | None, category: str | None) -> None:
+        """More time for today: for one entry/folder, one category or everything."""
+        keys = []
+        if content:
+            keys.append(self._find_node(content)["id"])
+        if category:
+            keys.append(f"cat:{self._find_category(category)}")
+        for key in keys or ["*"]:
+            self.tracker.stats.add_bonus(dt_util.now().date(), key, seconds)
+        self.tracker.async_recheck()
+        self.tracker.async_changed()
+        self._notify("schedule")
 
     def _limit_lock(self, ref: str) -> dict[str, Any] | None:
         """Lock (hourglass) once the time for today is used up."""
@@ -912,19 +997,142 @@ class Manager:
         return bool(found - {own})
 
     @callback
-    def async_limit_reached(self, entity_id: str, name: str) -> None:
-        _LOGGER.info("Daily limit reached, pausing %s (%s)", entity_id, name)
-        self.hass.async_create_task(
-            self.hass.services.async_call("media_player", "media_pause", {"entity_id": entity_id})
-        )
+    def async_limit_ending(self, entity_id: str, name: str, mode: str) -> None:
+        """Time is up, but the running chapter / episode may finish; new content is locked."""
+        self._fire("limit_reached", entity_id, name, finishing=mode)
         self._notify("schedule")
+
+    @callback
+    def async_limit_reached(self, entity_id: str, name: str, pause: bool = True) -> None:
+        _LOGGER.info("Daily limit reached, stopping %s (%s)", entity_id, name)
+        if not self.tracker.is_ending(entity_id) and pause and self.settings["limit_end"] == "now":
+            self._fire("limit_reached", entity_id, name, finishing="now")
+        if pause:
+            self.hass.async_create_task(
+                self.hass.services.async_call(
+                    "media_player", "media_pause", {"entity_id": entity_id}
+                )
+            )
+        self._fire("stopped", entity_id, name)
+        self._notify("schedule")
+
+    # ---- events for automations
+
+    @callback
+    def async_subscribe_events(
+        self, listener: Callable[[str, dict[str, Any]], None]
+    ) -> Callable[[], None]:
+        self._event_listeners.add(listener)
+        return lambda: self._event_listeners.discard(listener)
+
+    @callback
+    def _fire(self, kind: str, entity_id: str, name: str, **extra: Any) -> None:
+        """Home Assistant event bestmediacard_<kind>, also shown by the event entity."""
+        ref = self.tracker.current_ref(entity_id) or ""
+        node_id, _, uri = ref.partition(REF_SEP)
+        state = self.hass.states.get(entity_id)
+        data = {
+            "entity_id": entity_id,
+            "room": state.name if state else entity_id,
+            "content": name,
+            "content_id": ref,
+            "category": self.category_name(self._category(node_id, uri or None)),
+            **extra,
+        }
+        self.hass.bus.async_fire(f"{DOMAIN}_{kind}", data)
+        for listener in list(self._event_listeners):
+            listener(kind, data)
+
+    # ---- actions for automations
+
+    def _name_of(self, node: dict[str, Any]) -> str:
+        uri = node["uri"] or node["source"]["uri"]
+        item = self._cached(f"item:{normalize_uri(uri)}") if uri and not node["name"] else None
+        return node["name"] or getattr(item, "name", "") or ""
+
+    def _find_category(self, text: str) -> str:
+        wanted = text.strip().casefold()
+        for cat in self.config["categories"]:
+            if wanted in (cat["id"].casefold(), cat["name"].casefold()):
+                return cat["id"]
+        raise HomeAssistantError(f"Kategorie „{text}“ nicht gefunden")
+
+    def _match(self, parts: list[str]) -> dict[str, Any] | None:
+        """Entry by name or by path, e.g. "Hörspiele/Conni" (from the start page or any folder)."""
+        wanted = [p.casefold() for p in parts]
+        for node in sorted(self.config["nodes"], key=lambda n: (n["parent"] or "", n["order"])):
+            current: dict[str, Any] | None = node
+            for part in reversed(wanted):
+                if current is None or self._name_of(current).casefold() != part:
+                    break
+                current = self._node(current["parent"]) if current["parent"] else None
+            else:
+                return node
+        return None
+
+    def _find_node(self, text: str) -> dict[str, Any]:
+        text = text.strip()
+        node = self._node(text) or self._match([text]) or self._match(
+            [p.strip() for p in text.split("/") if p.strip()]
+        )
+        if node is None:
+            raise HomeAssistantError(f"„{text}“ gibt es im Kinder-Player nicht")
+        return node
+
+    async def _find_ref(self, text: str, shuffle: bool, force: bool) -> str:
+        """Tile for a name, path or id. A folder means its first (or a random) available tile."""
+        text = text.strip()
+        if REF_SEP in text and self._node(text.split(REF_SEP, 1)[0]):
+            return text
+        try:
+            node = self._find_node(text)
+        except HomeAssistantError:
+            # the last part may be a tile inside an automatic folder
+            path, _, child = text.rpartition("/")
+            if not path:
+                raise
+            folder = self._find_node(path)
+            for item in await self.list_source(folder["source"]):
+                own = folder["overrides"].get(item["uri"], {}).get("name")
+                if child.strip().casefold() in (item["name"].casefold(), (own or "").casefold()):
+                    return f"{folder['id']}{REF_SEP}{item['uri']}"
+            raise
+        if node["type"] == NODE_MEDIA:
+            return node["id"]
+        if node["source"]["type"] != SOURCE_MANUAL:
+            refs = [
+                f"{node['id']}{REF_SEP}{item['uri']}"
+                for item in await self.list_source(node["source"])
+                if item["uri"] not in node["excluded"]
+            ]
+        else:
+            refs = [
+                n["id"]
+                for n in sorted(self.config["nodes"], key=lambda n: n["order"])
+                if n["parent"] == node["id"] and n["type"] == NODE_MEDIA and n["uri"] and not n["hidden"]
+            ]
+        now = dt_util.now()
+        refs = [r for r in refs if force or not self._ref_lock(r, now)]
+        if not refs:
+            raise HomeAssistantError(f"In „{text}“ ist gerade nichts verfügbar")
+        return random.choice(refs) if shuffle else refs[0]
+
+    async def async_play_content(
+        self, entity_id: str, content: str, max_volume: float, shuffle: bool, force: bool
+    ) -> None:
+        """Start a tile from an automation."""
+        ref = await self._find_ref(content, shuffle, force)
+        if not force:
+            self._check_unlocked(entity_id)
+        self._last_play.pop(entity_id, None)
+        async with self._play_locks.setdefault(entity_id, asyncio.Lock()):
+            await self._play(entity_id, ref, max_volume, source="automation", force=force)
+            self._last_play[entity_id] = (ref, time.monotonic())
 
     @callback
     def async_limits_reset(self) -> None:
         """Midnight: everything is available again."""
-        items = [*self.config["categories"], *self.config["nodes"]]
-        items += [o for n in self.config["nodes"] for o in n["overrides"].values()]
-        if any(i.get("limit") for i in items):
+        if self._has_limits():
             self._notify("schedule")
 
     def usage_today(self) -> dict[str, dict[str, float]]:
@@ -937,6 +1145,8 @@ class Manager:
         ref = self.tracker.current_ref(entity_id)
         state = self.hass.states.get(entity_id)
         if ref is None or (state is not None and state.state == "playing"):
+            return
+        if self.tracker.is_free(entity_id) or self.tracker.is_ending(entity_id):
             return
         lock = self._ref_lock(ref, dt_util.now())
         if lock and lock["stop"]:
@@ -1141,8 +1351,8 @@ class Manager:
             pass
         return images
 
-    def _resolve_ref(self, ref: str) -> tuple[str, bool]:
-        if self._ref_lock(ref, dt_util.now()):
+    def _resolve_ref(self, ref: str, force: bool = False) -> tuple[str, bool]:
+        if not force and self._ref_lock(ref, dt_util.now()):
             raise HomeAssistantError("Dieser Inhalt ist gerade nicht verfügbar")
         if REF_SEP in ref:
             folder_id, uri = ref.split(REF_SEP, 1)
@@ -1194,9 +1404,41 @@ class Manager:
                 return
             await self._play(entity_id, ref, max_volume)
 
-    async def _play(self, entity_id: str, ref: str, max_volume: float) -> None:
+    async def _stop_autoplay(self, entity_id: str, queue_id: str) -> bool:
+        """Music Assistant adds similar tracks at the end if "Don't stop the music" is on.
+
+        Returns True if it was on, so it can come back when somebody else uses the player.
+        """
+        was_on = self.tracker.had_autoplay(entity_id)
+        if not self.settings.get("no_autoplay", True):
+            return was_on
+        queues = self.get_mass().player_queues
+        if getattr(queues.get(queue_id), "dont_stop_the_music_enabled", False) is not True:
+            return was_on
+        try:
+            await queues.dont_stop_the_music(queue_id, False)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not switch off autoplay of %s: %s", entity_id, err)
+            return was_on
+        return True
+
+    @callback
+    def async_restore_autoplay(self, queue_id: str) -> None:
+        """Something else is playing on this player now: back to the parents' setting."""
+
+        async def run() -> None:
+            try:
+                await self.get_mass().player_queues.dont_stop_the_music(queue_id, True)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Could not restore autoplay: %s", err)
+
+        self.hass.async_create_background_task(run(), f"{__name__}.autoplay")
+
+    async def _play(
+        self, entity_id: str, ref: str, max_volume: float, source: str = "card", force: bool = False
+    ) -> None:
         queue_id = self.player_id(entity_id)
-        uri, resume = self._resolve_ref(ref)
+        uri, resume = self._resolve_ref(ref, force)
         await self._clamp(entity_id, max_volume)
 
         mass = self.get_mass()
@@ -1204,6 +1446,8 @@ class Manager:
         gen = self._generation.get(entity_id, 0) + 1
         self._generation[entity_id] = gen
 
+        autoplay = await self._stop_autoplay(entity_id, queue_id)
+        self.tracker.async_forget(entity_id)
         # resolve once so every link spelling works (falls back to the raw uri)
         try:
             media: Any = await self._item(uri)
@@ -1228,8 +1472,9 @@ class Manager:
 
         name, category = self._describe(ref, media)
         self.tracker.async_started(
-            entity_id, queue_id, uri, name or uri, category, ref, self._limit_keys(ref)
+            entity_id, queue_id, uri, name or uri, category, ref, self._limit_keys(ref), force, autoplay
         )
+        self._fire("started", entity_id, name or uri, source=source)
 
         if resume:
             self.hass.async_create_background_task(

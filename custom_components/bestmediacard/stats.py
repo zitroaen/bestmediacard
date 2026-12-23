@@ -9,8 +9,8 @@ Per day we keep seconds and starts per title, plus seconds per room and category
         "total": {"s": 610, "n": 2, "categories": {id: 610}, "since": "2026-12-23"},
     }
 
-A day also has "nodes" (seconds per entry and per folder above it) for the daily limits;
-only today's are kept. "total" is never pruned.
+A day also has "nodes" (seconds per entry and per folder above it) for the daily limits and
+"bonus" (extra seconds granted for that day); only today's are kept. "total" is never pruned.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ class Stats:
 
     def _day(self, day: date) -> dict[str, Any]:
         return self.days.setdefault(
-            day.isoformat(), {"titles": {}, "rooms": {}, "categories": {}, "nodes": {}}
+            day.isoformat(), {"titles": {}, "rooms": {}, "categories": {}, "nodes": {}, "bonus": {}}
         )
 
     def add_start(self, day: date, uri: str, name: str, category: str, room: str) -> None:
@@ -75,6 +75,11 @@ class Stats:
             bucket["nodes"][node] = round(bucket["nodes"].get(node, 0) + seconds, 1)
         self.total["s"] = round(self.total["s"] + seconds, 1)
 
+    def add_bonus(self, day: date, key: str, seconds: float) -> None:
+        """Extra time for one day; key = node, "cat:<id>" or "*" for everything."""
+        bonus = self._day(day).setdefault("bonus", {})
+        bonus[key] = bonus.get(key, 0) + seconds
+
     def prune(self, today: date) -> None:
         """Drop days older than DAYS_KEPT and names nobody refers to any more."""
         oldest = (today - timedelta(days=DAYS_KEPT - 1)).isoformat()
@@ -82,6 +87,7 @@ class Stats:
         for key, bucket in self.days.items():
             if key != today.isoformat():
                 bucket["nodes"] = {}
+                bucket["bonus"] = {}
         used = {uri for d in self.days.values() for uri in d["titles"]}
         self.titles = {k: v for k, v in self.titles.items() if k in used}
 

@@ -37,6 +37,66 @@
       "favourite": {
         "name": "Favourite title"
       }
+    },
+    "event": {
+      "playback": {
+        "name": "Playback",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "started": "Started",
+              "limit_reached": "Limit reached",
+              "stopped": "Stopped"
+            }
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "play": {
+      "name": "Play content",
+      "description": "Starts a tile of the kids player.",
+      "fields": {
+        "entity_id": {
+          "name": "Player",
+          "description": "Music Assistant player to use."
+        },
+        "content": {
+          "name": "Content",
+          "description": "Name of the tile, also as a path such as \"Stories/Conni\". For a folder the first available tile starts."
+        },
+        "shuffle": {
+          "name": "Shuffle",
+          "description": "Start a random tile of a folder."
+        },
+        "max_volume": {
+          "name": "Maximum volume",
+          "description": "A louder player is turned down to this value."
+        },
+        "ignore_locks": {
+          "name": "Ignore locks",
+          "description": "Start even if the room or content is locked or the daily limit is used up."
+        }
+      }
+    },
+    "extend_limit": {
+      "name": "More time today",
+      "description": "Extends the daily limit for today only. Without category and content it applies to all limits.",
+      "fields": {
+        "minutes": {
+          "name": "Minutes",
+          "description": "Additional minutes."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Name of the category."
+        },
+        "content": {
+          "name": "Content",
+          "description": "Name of an entry or folder."
+        }
+      }
     }
   }
 }

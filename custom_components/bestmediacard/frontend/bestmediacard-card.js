@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.18.0";
+const CARD_VERSION = "0.19.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -43,6 +43,7 @@ const DEFAULTS = {
   show_names: false,
   show_tile_artist: false,
   group_by_category: true,
+  show_time_left: true,
   show_now_playing: true,
   tile_size: 220,
   volume_dots: 6,
@@ -51,9 +52,15 @@ const DEFAULTS = {
   layout: "full",
   theme: "auto",
 };
+// Colours for categories without one of their own, by position.
+const CAT_COLORS = ["#7c4dff", "#fb8c00", "#00a08a", "#e91e63", "#1e88e5", "#7cb342", "#f4b400", "#8d6e63"];
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+// Notch, status bar and home indicator. Home Assistant (also the Android app) provides the variables.
+const INSET = (side) => `var(--safe-area-inset-${side}, env(safe-area-inset-${side}, 0px))`;
+// First guess until _fitHeight() has measured where the card really starts.
 const LAYOUT_HEIGHT = {
-  full: "calc(100dvh - var(--header-height, 56px) - 24px)",
-  kiosk: "100dvh",
+  full: `calc(100dvh - var(--header-height, 56px) - ${INSET("top")} - ${INSET("bottom")})`,
+  kiosk: `calc(100dvh - ${INSET("top")} - ${INSET("bottom")})`,
   auto: "auto",
 };
 
@@ -104,7 +111,7 @@ const STYLE = `
     --cover: calc(clamp(96px, 19cqw, 210px) * var(--cs));
     --radius: clamp(14px, 2.6cqw, 26px);
     --font: clamp(13px, 2cqw, 20px);
-    display:flex; flex-direction:column; gap: var(--gap); padding: var(--gap); min-height: 320px;
+    display:flex; flex-direction:column; gap: var(--gap); padding: var(--gap); min-height: 240px;
   }
   button { font:inherit; cursor:pointer; }
 
@@ -180,8 +187,18 @@ const STYLE = `
   .sheet-wrap.closing .sheet { background: transparent; border-color: transparent; box-shadow:none; animation:none; }
   .sheet-wrap.closing .shead { opacity:0; }
   .sheet-wrap.anim .sheet { animation:none; }
-  .flylayer { position:fixed; inset:0; pointer-events:none; z-index:10000; }
-  .flylayer .fly { position:fixed; margin:0; will-change: transform; }
+  /* Flying covers stay inside the folder area: above tiles and folder window, but never over the player
+     bar, the header of Home Assistant or the frame of the window. */
+  .flylayer { position:absolute; inset:0; z-index:6; pointer-events:none; clip-path: inset(-10px -10px 4px -10px); }
+  .flylayer:empty { display:none; }
+  .tile.fly { position:absolute; margin:0; will-change: transform, opacity; }
+  .fly .cover { transition:none; }
+  .fly .crumbfly { width:100%; height:100%; object-fit:cover; border-radius: var(--radius); display:block; box-shadow: 0 3px 10px rgba(0,0,0,.25); }
+  .away { visibility:hidden; }
+  /* while covers are on their way: their places stay empty, texts appear when they have landed */
+  .grid .name, .grid .artist, .grid .cat, .grid .tl, .grid .group { transition: opacity .2s, background-color .25s; }
+  .landing .tile > .cover { visibility:hidden; }
+  .landing .name, .landing .artist, .landing .cat, .landing .tl { opacity:0; }
   @keyframes pop { from { transform: scale(.94) translateY(12px); opacity:0; } to { transform:none; opacity:1; } }
 
   /* ---------- tiles */
@@ -251,12 +268,18 @@ const STYLE = `
   .artist { font-size: calc(var(--font) * .8); color: var(--bmc-text2); white-space:nowrap;
             overflow:hidden; text-overflow:ellipsis; margin-top:-4px; }
   /* category headings between the tiles */
-  /* a group takes as many columns as it has tiles, so small groups share a row on wide screens */
-  .group { display:grid; gap: var(--gap); align-content:start; min-width:0; grid-template-columns: inherit; }
-  .cat { grid-column:1/-1; min-width:0; display:flex; align-items:center; gap: .45em; margin: calc(var(--gap) * .3) 0 0; text-align:left;
-         font-size: calc(var(--font) * 1.25); font-weight:700; line-height:1.2; color: var(--bmc-text); }
-  .cat:first-child { margin-top:0; }
-  .cat span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  /* A category is one coloured area around everything that belongs to it. It takes as many columns as it
+     has tiles, so small categories share a row on wide screens. */
+  .group { --c: var(--bmc-text2); --area: color-mix(in srgb, var(--c) 17%, var(--bmc-card)); position:relative; display:grid; align-content:start; min-width:0;
+           gap: calc(var(--gap) * .8); padding: calc(var(--gap) * .7); border-radius: calc(var(--radius) * 1.1);
+           background: var(--area); border: 2px solid color-mix(in srgb, var(--c) 45%, var(--bmc-card)); }
+  .landing .group { background: transparent; border-color: transparent; }
+  .cat { grid-column:1/-1; min-width:0; display:flex; align-items:center; gap: .45em; text-align:left; font-size: calc(var(--font) * 1.25);
+         font-weight:700; line-height:1.2; color:#fff; background: var(--c); border-radius: calc(var(--radius) * .7); padding: .3em .6em;
+         /* stays visible while scrolling through a long category */
+         position:sticky; top:0; z-index:5; box-shadow: 0 2px 6px rgba(0,0,0,.18); }
+  .cat.dark { color:#1d1f23; }
+  .cat .ct { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .cat .ce { font-size:1.5em; line-height:1; }
   .empty { grid-column:1/-1; display:flex; justify-content:center; padding:48px; opacity:.35; }
   .empty svg { width:120px; height:120px; fill: currentColor; }
@@ -305,18 +328,32 @@ const STYLE = `
   .dot.on { background: var(--bmc-accent); }
   @container (max-width: 700px) { .ctlrow { justify-content:center; } }
 
+  /* ---------- time left today */
+  .timeleft { display:flex; align-items:center; gap:8px; width:100%; font-size: calc(var(--font) * .9); font-weight:700; line-height:1;
+              font-variant-numeric: tabular-nums; }
+  .timeleft:empty { display:none; }
+  .timeleft .tbar { flex:1; height: clamp(10px, 1.4cqw, 16px); border-radius:99px; overflow:hidden; background: var(--bmc-divider); }
+  .timeleft .tbar i { display:block; height:100%; border-radius:inherit; background: hsl(var(--hue, 120) 65% 45%); transition: width 1s linear, background-color 1s; }
+  .timeleft.soon .sand, .timeleft.ending .sand { animation: sand 2s ease-in-out infinite; }
+  .timeleft.ending .tbar i { width:100% !important; background: repeating-linear-gradient(-45deg, #fb8c00 0 8px, #ffb74d 8px 16px); }
+  @keyframes sand { 0%, 60% { transform: rotate(0); } 80%, 100% { transform: rotate(180deg); } }
+  .tl { position:absolute; z-index:2; left:6%; bottom:6%; padding:3px 8px; border-radius:99px; pointer-events:none; background: rgba(0,0,0,.66); color:#fff;
+        font-size: calc(var(--font) * .8); font-weight:700; line-height:1.2; }
+  .cat .tl { position:static; margin-left:auto; flex:none; background: rgba(0,0,0,.14); color:inherit; }
+
   /* ---------- formats (class set in _fit from the real width AND height of the card)
      default  = tall and wide (tablet, desktop): player bar at the bottom
      f-compact = narrow or low: small cover next to the title, all buttons in one row below
      f-side    = low and wide (phone held sideways, small wall display): player as a column on the right */
   .f-compact, .f-side { --gap: calc(clamp(8px, 2cqw, 14px) * var(--sp, 1)); --font: clamp(13px, 2cqw, 17px); }
   .f-compact .player, .f-side .player { display:grid; align-content:center; align-items:center; gap: calc(var(--gap) * .6) var(--gap);
-            grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "np meta" "np bar" "ctl ctl"; }
+            grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "np meta" "np bar" "time time" "ctl ctl"; }
   .f-compact .side, .f-side .side { display:contents; }
   .f-compact .np, .f-side .np { grid-area:np; }
   .f-compact .meta, .f-side .meta { grid-area:meta; align-self:end; }
   .f-compact .chapbar, .f-side .chapbar { grid-area:bar; align-self:start; }
   .f-compact .ctlrow, .f-side .ctlrow { grid-area:ctl; }
+  .f-compact .timeleft, .f-side .timeleft { grid-area:time; }
   .f-compact .cseg, .f-side .cseg { height:28px; }
   .f-compact .badge, .f-side .badge { right:3px; bottom:3px; padding:1px 6px; font-size:12px; }
 
@@ -338,12 +375,13 @@ const STYLE = `
   @container (max-width: 640px) { .f-side .chapbtn { display:none; } }
   /* enough height for a big cover on top */
   .f-side.f-tall { --cover: calc(min(calc(var(--H) * .34), calc(var(--side) * .72)) * var(--cs)); }
-  .f-side.f-tall .player { grid-template-columns: minmax(0, 1fr); grid-template-areas: "np" "meta" "bar" "ctl"; justify-items:center; }
+  .f-side.f-tall .player { grid-template-columns: minmax(0, 1fr); grid-template-areas: "np" "meta" "bar" "time" "ctl"; justify-items:center; }
   .f-side.f-tall .meta { text-align:center; width:100%; }
 
   /* ---------- cover zoom */
   .zoom { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center;
-          gap:20px; padding:24px; background: rgba(0,0,0,.82); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+          gap:20px; background: rgba(0,0,0,.82);
+          padding: calc(24px + ${INSET("top")}) calc(24px + ${INSET("right")}) calc(24px + ${INSET("bottom")}) calc(24px + ${INSET("left")}); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
           animation: fade .2s; }
   .zoom.hidden { display:none; }
   .zoom img, .zoom .ph { width:min(86vw, 68vh); height:min(86vw, 68vh); border-radius: 28px; object-fit:cover;
@@ -353,7 +391,7 @@ const STYLE = `
   .zoom .zt { color:#fff; text-align:center; max-width: 86vw; }
   .zoom .zt b { display:block; font-size: clamp(18px, 3vmin, 30px); }
   .zoom .zt span { font-size: clamp(14px, 2.4vmin, 22px); opacity:.8; }
-  .chaps { width: min(92vw, 720px); max-height: 80vh; overflow-y:auto; display:flex; flex-direction:column; gap:8px;
+  .chaps { width: min(92vw, 720px); max-height:100%; overflow-y:auto; display:flex; flex-direction:column; gap:8px;
            padding:14px; border-radius:24px; background: var(--bmc-card); box-shadow: 0 12px 40px rgba(0,0,0,.5); }
   .chrow { display:flex; align-items:center; gap:14px; padding:10px 14px; border:none; border-radius:16px; text-align:left;
            background: var(--bmc-surface); color: var(--bmc-text); font-size: clamp(15px, 2.2vmin, 20px); }
@@ -366,11 +404,20 @@ const STYLE = `
   .chrow.cur .dur { color: inherit; opacity:.85; }
   .chrow:active { transform: scale(.98); }
   .chapbtn.hidden { display:none; }
+  .inset { position:fixed; visibility:hidden; pointer-events:none; width:0; height: ${INSET("bottom")}; }
   @keyframes fade { from { opacity:0; } to { opacity:1; } }
 
   .shake { animation: shake .4s; }
   @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-10px)} 75%{transform:translateX(10px)} }
 `;
+
+/** Dark text on light category colours. */
+const isLight = (hex) => {
+  const m = /^#(..)(..)(..)$/.exec(hex || "");
+  if (!m) return false;
+  const [r, g, b] = m.slice(1).map((x) => parseInt(x, 16));
+  return (r * 299 + g * 587 + b * 114) / 1000 > 165;
+};
 
 class BestMediaCard extends HTMLElement {
   constructor() {
@@ -455,8 +502,11 @@ class BestMediaCard extends HTMLElement {
     const st = this._speaker && this._hass ? this._hass.states[this._speaker] : null;
     const want =
       this.isConnected && document.visibilityState === "visible" && st && st.state === "playing" &&
-      this._opt("show_chapter_bar");
-    if (want && !this._tick) this._tick = setInterval(() => this._renderChapbar(), 1000);
+      (this._opt("show_chapter_bar") || this._time?.current);
+    if (want && !this._tick) this._tick = setInterval(() => {
+        this._renderChapbar();
+        this._renderTime();
+      }, 1000);
     if (!want && this._tick) {
       clearInterval(this._tick);
       this._tick = null;
@@ -489,12 +539,14 @@ class BestMediaCard extends HTMLElement {
                 <div class="grid sub"></div>
               </div>
             </div>
+            <div class="flylayer"></div>
           </div>
           <div class="player">
             <button class="np" data-act="zoom" aria-label="Cover groß anzeigen"></button>
             <div class="side">
             <div class="meta"></div>
             <div class="chapbar"></div>
+            <div class="timeleft"></div>
             <div class="ctlrow">
             <div class="controls">
               <button class="ctl" data-act="previous" aria-label="Zurück">${icon(P.prev)}</button>
@@ -510,11 +562,11 @@ class BestMediaCard extends HTMLElement {
             </div>
             </div>
           </div>
-          <div class="zoom hidden" data-act="unzoom"></div>
-          <div class="zoom chapwrap hidden" data-act="unchap"><div class="chaps" data-act="noop"></div></div>
         </div>
       </ha-card>
-      <div class="flylayer"></div>`;
+      <div class="zoom hidden" data-act="unzoom"></div>
+      <div class="zoom chapwrap hidden" data-act="unchap"><div class="chaps" data-act="noop"></div></div>
+      <i class="inset"></i>`;
     this._applyConfig();
     this._watchSize();
     this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
@@ -526,6 +578,7 @@ class BestMediaCard extends HTMLElement {
     if (!wrap) return;
     const layout = this._opt("layout");
     wrap.style.height = this._config.height || LAYOUT_HEIGHT[layout] || LAYOUT_HEIGHT.full;
+    this._height = null;
     wrap.style.setProperty("--tile", `${this._opt("tile_size")}px`);
     wrap.style.setProperty("--bs", Number(this._opt("button_size")) / 100);
     wrap.style.setProperty("--cs", Number(this._opt("cover_size")) / 100);
@@ -539,6 +592,7 @@ class BestMediaCard extends HTMLElement {
   _fit() {
     const wrap = this._$(".wrap");
     if (!wrap || !wrap.clientWidth) return;
+    this._fitHeight(wrap);
     const w = wrap.clientWidth;
     const fixed = !!this._config.height || this._opt("layout") !== "auto"; // "auto" grows with its content
     const h = fixed ? wrap.clientHeight : Infinity;
@@ -550,6 +604,21 @@ class BestMediaCard extends HTMLElement {
     this._fitSwitch();
     this._fitGrid(this._$(".grid.main"), fixed);
     this._fitGrid(this._$(".grid.sub"), fixed);
+  }
+
+  /** Fill exactly the space between the top of the card and the home indicator / bottom edge. */
+  _fitHeight(wrap) {
+    if (this._config.height || this._opt("layout") === "auto") return;
+    let top = this.getBoundingClientRect().top + window.scrollY;
+    for (let el = this; el; el = el.assignedSlot || el.parentNode || el.host) if (el.scrollTop && el !== document.scrollingElement) top += el.scrollTop;
+    // further down on a dashboard with other cards: keep the height of a whole screen
+    if (top > window.innerHeight * 0.4 || top < 0) return;
+    const card = this._$("ha-card");
+    const framed = parseFloat(getComputedStyle(card).borderTopLeftRadius) > 0; // not in a panel view
+    const height = Math.floor(window.innerHeight - top - this._$(".inset").offsetHeight - (framed ? 10 : 0));
+    if (height < 240 || height === this._height) return;
+    this._height = height;
+    wrap.style.height = `${height}px`;
   }
 
   _fitSwitch() {
@@ -578,9 +647,8 @@ class BestMediaCard extends HTMLElement {
       grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
     }
     grid.querySelectorAll(".group").forEach((g) => {
-      const n = Math.min(Number(g.dataset.n), cols);
       // a single tile would leave no room for its heading
-      const span = Math.min(cols, Math.max(n, 2));
+      const span = Math.min(cols, Math.max(Number(g.dataset.n), 2));
       g.style.gridColumn = `span ${span}`;
       g.style.gridTemplateColumns = `repeat(${span}, minmax(0, 1fr))`;
     });
@@ -594,6 +662,8 @@ class BestMediaCard extends HTMLElement {
       this._sizeRaf = requestAnimationFrame(() => this._fit());
     });
     this._sizeObs.observe(this._$(".wrap"));
+    this._onResize = () => this._fit(); // only the height changed (rotation, toolbar)
+    window.addEventListener("resize", this._onResize);
     this._sizeObs.observe(this._$(".grid.main"));
   }
 
@@ -606,32 +676,112 @@ class BestMediaCard extends HTMLElement {
   async _load(folderId) {
     try {
       const res = await this._hass.callWS({ type: "bestmediacard/browse", folder_id: folderId });
+      while (this._anim) await wait(50); // never swap tiles while covers are flying
       this._categories = res.categories || this._categories;
+      const sig = JSON.stringify([res.items, res.categories]);
       if (folderId) {
         // ignore late answers for folders that are no longer open
-        if (this._stack[this._stack.length - 1]?.id !== folderId) return;
+        const open = this._stack[this._stack.length - 1];
+        if (open?.id !== folderId) return;
         if (res.locked) {
           // the folder just became unavailable (time control): back to the start page
+          this._clearFly();
           this._stack = [];
           this._goto();
           this._load(null);
           return;
         }
         this._subItems = res.items;
+        if (open.sig !== sig || !this._$(".grid.sub .tile")) {
+          open.sig = sig;
+          this._renderSheet();
+        }
       } else {
         this._items = res.items;
+        if (this._sig !== sig) {
+          this._sig = sig;
+          this._renderGrid();
+        }
       }
       this._pickSpeaker();
       this._renderSpeakers();
       this._applyLock();
-      this._renderGrid();
-      this._renderSheet();
       this._updatePlayer(true);
       this._syncTick();
+      this._fetchTime();
     } catch (err) {
       console.error("bestmediacard browse", err);
+      this._clearFly();
       this._shake(this._$(folderId ? ".sheet" : ".grid.main"));
     }
+  }
+
+  /* ---------------------------------------------------------- time left */
+
+  /** Time left today: for what is playing, per category and per tile (only where a limit is set). */
+  async _fetchTime() {
+    if (!this._opt("show_time_left") || !this._speaker || !this._hass) return;
+    const ids = [...(this._items || []), ...(this._subItems || [])].map((it) => it.id);
+    const speaker = this._speaker;
+    try {
+      const res = await this._hass.callWS({ type: "bestmediacard/time_left", entity_id: speaker, refs: [...new Set(ids)] });
+      if (speaker !== this._speaker) return;
+      this._time = { ...res, at: Date.now() };
+    } catch (err) {
+      this._time = null; // older integration
+    }
+    this._applyTime();
+    this._renderTime();
+    this._syncTick();
+  }
+
+  _minutes(secs) {
+    return Math.ceil(secs / 60);
+  }
+
+  /** Small ⏳ badges on category headings and on tiles with a limit of their own. */
+  _applyTime() {
+    const t = this._opt("show_time_left") ? this._time : null;
+    const badge = (el, left) => {
+      let b = el.querySelector(":scope > .tl");
+      const text = left > 0 ? `⏳ ${this._minutes(left)}` : "";
+      if (!text) return b?.remove();
+      if (!b) el.appendChild((b = Object.assign(document.createElement("span"), { className: "tl" })));
+      if (b.textContent !== text) b.textContent = text;
+    };
+    this.shadowRoot.querySelectorAll(".cat").forEach((el) => badge(el, t?.categories[el.dataset.cat]));
+    this.shadowRoot.querySelectorAll(".grid .tile:not(.locked)").forEach((el) => {
+      let left = t?.tiles[el.dataset.id];
+      // without a heading the tile itself shows the time of its category
+      if (!el.closest(".group")) {
+        const it = [...(this._subItems || []), ...this._items].find((x) => x.id === el.dataset.id);
+        const cat = t?.categories[it?.category];
+        if (cat !== undefined && this._stack.length === 0) left = Math.min(left ?? Infinity, cat);
+      }
+      badge(el.querySelector(".cover"), left);
+    });
+  }
+
+  /** Bar that runs empty for what is playing: green, orange, red. */
+  _renderTime() {
+    const box = this._$(".timeleft");
+    if (!box) return;
+    const cur = this._opt("show_time_left") && this._time?.current;
+    const st = this._speaker ? this._hass.states[this._speaker]?.state : null;
+    if (!cur || !["playing", "paused"].includes(st) || (!cur.left && !cur.ending)) {
+      if (box.firstChild) box.innerHTML = "";
+      return;
+    }
+    const left = Math.max(0, cur.left - (st === "playing" ? (Date.now() - this._time.at) / 1000 : 0));
+    const share = Math.min(1, left / (cur.total || 1));
+    if (!box.firstChild) box.innerHTML = `<span class="sand">⏳</span><span class="tbar"><i></i></span><span class="tmin"></span>`;
+    box.classList.toggle("ending", !!cur.ending);
+    box.classList.toggle("soon", left < 300);
+    box.setAttribute("aria-label", cur.ending ? "Zeit ist um, läuft noch zu Ende" : `Noch ${this._minutes(left)} Minuten`);
+    const bar = box.querySelector("i");
+    bar.style.width = `${(share * 100).toFixed(1)}%`;
+    bar.style.setProperty("--hue", Math.round(Math.min(1, share * 1.6) * 130));
+    box.querySelector(".tmin").textContent = cur.ending ? "" : this._minutes(left);
   }
 
   _pickSpeaker() {
@@ -687,7 +837,10 @@ class BestMediaCard extends HTMLElement {
     return groups
       .map(({ c, items: part }) => {
         const emoji = c && c.emoji ? `<span class="ce">${esc(c.emoji)}</span>` : "";
-        return `<section class="group" data-n="${part.length}"><div class="cat" role="heading" aria-level="2">${emoji}<span>${esc(c ? c.name : "Weitere")}</span></div>${this._tileList(part)}</section>`;
+        const color = c ? c.color || CAT_COLORS[cats.indexOf(c) % CAT_COLORS.length] : "";
+        return `<section class="group" data-n="${part.length}" ${color ? `style="--c:${esc(color)}"` : ""}>
+          <div class="cat ${isLight(color) ? "dark" : ""}" role="heading" aria-level="2" data-cat="${esc(c ? c.id : "")}">${emoji}<span class="ct">${esc(c ? c.name : "Weitere")}</span></div>
+          ${this._tileList(part)}</section>`;
       })
       .join("");
   }
@@ -742,6 +895,7 @@ class BestMediaCard extends HTMLElement {
       ? this._tiles(this._items)
       : `<div class="hint">Bitte in der Kartenkonfiguration mindestens einen Player auswählen.</div>`;
     this._fitGrid(grid, !!this._config.height || this._opt("layout") !== "auto");
+    this._applyTime();
   }
 
   /** Folder pop-up: header with back arrow + picture breadcrumb, tinted in the folder's colour. */
@@ -792,11 +946,8 @@ class BestMediaCard extends HTMLElement {
     this._fitGrid(sub, !!this._config.height || this._opt("layout") !== "auto");
     if (sub.dataset.key !== key) sub.scrollTop = 0;
     sub.dataset.key = key;
-    if (this._flyFrom && this._subItems) {
-      const from = this._flyFrom;
-      this._flyFrom = null;
-      this._flyIn(from);
-    }
+    this._applyTime();
+    if (this._flyFrom && this._subItems && !this._anim) this._flyIn();
 
     this._tint(this._stack[this._stack.length - 1].image);
   }
@@ -889,6 +1040,7 @@ class BestMediaCard extends HTMLElement {
       this._chapTimer = setTimeout(() => this._fetchChapters(), 400);
     }
     this._renderChapbar();
+    this._renderTime();
 
     const playing = st.state === "playing";
     const main = this._$(".ctl.main");
@@ -962,10 +1114,11 @@ class BestMediaCard extends HTMLElement {
       case "open": {
         const list = this._stack.length ? this._subItems || [] : this._items;
         const it = list.find((x) => x.id === el.dataset.id) || { id: el.dataset.id };
-        const origin = el.querySelector(".cover")?.getBoundingClientRect();
-        this._stack.push({ id: it.id, name: it.name, image: it.image, origin });
+        const open = this._stack[this._stack.length - 1];
+        if (open) Object.assign(open, { items: this._subItems, scroll: this._$(".grid.sub").scrollTop });
+        if (this._animOn()) this._liftPile(el);
+        this._stack.push({ id: it.id, name: it.name, image: it.image || it.stack?.[0] || null });
         this._subItems = null;
-        this._flyFrom = this._animOn() ? origin : null;
         this._renderSheet();
         this._load(it.id);
         break;
@@ -997,6 +1150,8 @@ class BestMediaCard extends HTMLElement {
         }
         this._renderSpeakers();
         this._applyLock();
+        this._time = null;
+        this._fetchTime();
         this._updatePlayer(true);
         this._syncTick();
         break;
@@ -1100,94 +1255,154 @@ class BestMediaCard extends HTMLElement {
     }
   }
 
-  /** Covers of the open folder that are currently visible (only those fly). */
-  _visibleCovers() {
-    const sub = this._$(".grid.sub");
-    const box = sub.getBoundingClientRect();
-    return [...sub.querySelectorAll(".tile > .cover")]
-      .filter((c) => {
-        const r = c.getBoundingClientRect();
-        return r.bottom > box.top && r.top < box.bottom && r.width > 0;
+  /** Tiles of a grid that are visible right now (only those fly). */
+  _visibleTiles(grid) {
+    const box = grid.getBoundingClientRect();
+    return [...grid.querySelectorAll(".tile")]
+      .filter((t) => {
+        const c = t.querySelector(".cover").getBoundingClientRect();
+        return c.width > 0 && c.bottom > box.top + 4 && c.top < box.bottom - 4;
       })
-      .slice(0, 18);
+      .slice(0, 16);
   }
 
-  /** Transform that puts a cover with rect r onto the pile at rect o (slightly twisted). */
-  _onPile(r, o, i) {
-    const dx = o.left + o.width / 2 - (r.left + r.width / 2);
-    const dy = o.top + o.height / 2 - (r.top + r.height / 2);
-    const scale = (o.width * 0.78) / r.width;
-    const rot = ((i * 53) % 25) - 12;
-    return `translate(${dx}px, ${dy}px) rotate(${rot}deg) scale(${scale})`;
-  }
-
-  /** Run cover flights with clones in a fixed layer (nothing gets clipped by the scrolling grid). */
-  async _fly(direction, pile) {
-    const covers = this._visibleCovers();
-    if (!covers.length || !pile) return;
-    const layer = this._$(".flylayer");
-    // the layer may be positioned relative to an ancestor instead of the viewport: correct for that
-    const base = layer.getBoundingClientRect();
-    layer.style.setProperty("--radius", getComputedStyle(covers[0]).borderTopLeftRadius);
-    layer.style.setProperty("--card-pad", "0");
-    this._anim = true;
-    const n = covers.length;
-    const runs = covers.map((cover, i) => {
-      const r = cover.getBoundingClientRect();
-      const clone = cover.cloneNode(true);
-      clone.classList.add("fly");
-      Object.assign(clone.style, {
-        left: `${r.left - base.left}px`,
-        top: `${r.top - base.top}px`,
-        width: `${r.width}px`,
-        height: `${r.height}px`,
-      });
-      clone.style.zIndex = String(direction === "in" ? n - i : i);
-      layer.appendChild(clone);
-      cover.style.visibility = "hidden";
-      const onPile = { transform: this._onPile(r, pile, i) };
-      const placed = { transform: "translate(0, 0) rotate(0deg) scale(1)" };
-      const frames = direction === "in" ? [onPile, placed] : [placed, onPile];
-      const anim = clone.animate(frames, {
-        duration: direction === "in" ? 560 : 420,
-        delay: (direction === "in" ? i : n - 1 - i) * (direction === "in" ? 45 : 30),
-        easing: direction === "in" ? "cubic-bezier(.2,.85,.25,1)" : "cubic-bezier(.5,0,.75,.3)",
-        fill: "both",
-      });
-      return anim.finished.catch(() => {});
+  /** The three cards of a folder pile, top first: centre, size and rotation. */
+  _pileShape(tile) {
+    return [".pile.top", ".pile.b1", ".pile.b2"].map((sel) => {
+      const el = tile.querySelector(sel);
+      const b = el.getBoundingClientRect(); // rotating keeps the centre
+      return {
+        x: b.left + b.width / 2,
+        y: b.top + b.height / 2,
+        w: el.offsetWidth,
+        r: parseFloat(el.style.getPropertyValue("--r")) || 0,
+      };
     });
-    await Promise.race([Promise.all(runs), new Promise((r) => setTimeout(r, 2500))]);
-    if (direction === "in") covers.forEach((c) => (c.style.visibility = ""));
-    layer.innerHTML = "";
-    this._anim = false;
   }
 
-  _flyIn(origin) {
-    this._fly("in", origin);
+  /** Copy of a tile's cover in the fly layer, exactly on top of the original. */
+  _clone(tile, z) {
+    const layer = this._$(".flylayer");
+    const base = this._$(".area").getBoundingClientRect();
+    const b = tile.querySelector(".cover").getBoundingClientRect();
+    const fly = document.createElement("div");
+    fly.className = tile.className.replace(/\b(away|nope)\b/g, "") + " fly";
+    fly.appendChild(tile.querySelector(".cover").cloneNode(true)).classList.remove("away");
+    Object.assign(fly.style, { left: `${b.left - base.left}px`, top: `${b.top - base.top}px`, width: `${b.width}px`, height: `${b.height}px`, zIndex: z });
+    layer.appendChild(fly);
+    return { fly, x: b.left + b.width / 2, y: b.top + b.height / 2, w: b.width };
+  }
+
+  _clearFly() {
+    const layer = this._$(".flylayer");
+    if (!layer) return;
+    layer.innerHTML = "";
+    this.shadowRoot.querySelectorAll(".away").forEach((x) => x.classList.remove("away"));
+    this.shadowRoot.querySelectorAll(".landing").forEach((x) => x.classList.remove("landing"));
+    this._flyFrom = null;
+  }
+
+  /**
+   * Move cover copies between their places in the grid and a folder pile. The order on top of each
+   * other never changes: the first cover is the top of the pile, later ones lie further down.
+   */
+  async _flight(clones, shape, open) {
+    const last = shape.length - 1;
+    const runs = clones.map((c, i) => {
+      const p = shape[Math.min(i, last)];
+      const hidden = i > last; // more covers than the pile shows: they appear from / vanish below it
+      const pile = {
+        transform: `translate(${p.x - c.x}px, ${p.y - c.y}px) rotate(${p.r}deg) scale(${p.w / c.w})`,
+        opacity: hidden ? 0 : 1,
+      };
+      const place = { transform: "none", opacity: 1 };
+      const frames = open
+        ? [pile, { opacity: 1, offset: 0.35 }, place]
+        : [place, { opacity: 1, offset: 0.7 }, pile];
+      return c.fly.animate(frames, {
+        duration: open ? 460 : 340,
+        delay: open ? i * 24 : (clones.length - 1 - i) * 14,
+        easing: open ? "cubic-bezier(.2,.8,.2,1)" : "cubic-bezier(.45,.05,.3,1)",
+        fill: "both",
+      }).finished.catch(() => {});
+    });
+    await Promise.race([Promise.all(runs), wait(2000)]);
+  }
+
+  /** Lift the pile off its tile: it stays visible above the opening window until the content is there. */
+  _liftPile(tile) {
+    this._clearFly();
+    this._flyFrom = { shape: this._pileShape(tile), pile: this._clone(tile, 200) };
+    tile.querySelector(".cover").classList.add("away");
+  }
+
+  async _flyIn() {
+    const from = this._flyFrom;
+    const sub = this._$(".grid.sub");
+    this._anim = true;
+    sub.classList.add("landing");
+    try {
+      const tiles = this._visibleTiles(sub);
+      const imgs = tiles.flatMap((t) => [...t.querySelectorAll("img")]);
+      await Promise.race([Promise.all(imgs.map((i) => i.decode().catch(() => {}))), wait(400)]);
+      if (tiles.length) {
+        const clones = tiles.map((t, i) => this._clone(t, 100 - i));
+        // the copy of the pile has the same shape: dissolve it into the first covers
+        from.pile.fly.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "both" });
+        await this._flight(clones, from.shape, true);
+      }
+    } finally {
+      this._clearFly();
+      this._anim = false;
+    }
   }
 
   /** Leave the folder pop-up to the given depth (0 = closed), covers fly back onto their pile. */
   async _leave(depth) {
     depth = Math.max(0, Math.min(depth, this._stack.length));
-    if (depth === this._stack.length) return;
-    if (this._animOn() && this._subItems && this._subItems.length) {
-      let pile = this._stack[depth]?.origin;
-      if (depth === 0) {
-        const id = this._stack[0].id;
-        const tile = [...this.shadowRoot.querySelectorAll(".grid.main .tile")].find((t) => t.dataset.id === id);
-        pile = tile?.querySelector(".cover")?.getBoundingClientRect() || pile;
-        this._$(".sheet-wrap").classList.add("closing"); // panel fades, the start page shows through
-      }
-      await this._fly("out", pile);
-    }
+    if (depth === this._stack.length || this._anim) return;
+    const id = this._stack[depth].id; // the folder that gets closed
+    const parent = depth ? this._stack[depth - 1] : null;
+    const sub = this._$(".grid.sub");
+    const waiting = !!this._flyFrom; // closed before the content arrived
+    this._clearFly();
+    const clones = this._animOn() && !waiting && this._subItems ? this._visibleTiles(sub).map((t, i) => this._clone(t, 100 - i)) : [];
     this._stack = this._stack.slice(0, depth);
+    this._subItems = parent?.items || null;
+    if (clones.length && (!depth || this._subItems)) {
+      this._anim = true;
+      try {
+        if (depth) {
+          this._renderSheet();
+          sub.scrollTop = parent.scroll || 0;
+          sub.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
+        } else {
+          sub.classList.add("landing"); // window fades, the start page shows through
+          this._$(".sheet-wrap").classList.add("closing");
+        }
+        const tile = [...(depth ? sub : this._$(".grid.main")).querySelectorAll(".tile.folder")].find((t) => t.dataset.id === id);
+        if (tile) {
+          tile.querySelector(".cover").classList.add("away");
+          await this._flight(clones, this._pileShape(tile), false);
+          // the real pile lies below in the same place: fade the copies out instead of cutting
+          tile.querySelector(".cover").classList.remove("away");
+          await Promise.all(clones.map((c) => c.fly.animate([{ opacity: 0 }], { duration: 110, fill: "forwards" }).finished.catch(() => {})));
+        } else {
+          await Promise.all(clones.map((c) => c.fly.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "forwards" }).finished.catch(() => {})));
+        }
+      } finally {
+        this._clearFly();
+        this._anim = false;
+      }
+    }
     this._goto();
   }
 
   _goto() {
-    this._subItems = null;
-    this._renderSheet();
-    if (this._stack.length) this._load(this._stack[this._stack.length - 1].id);
+    const open = this._stack[this._stack.length - 1];
+    if (!open || !this._subItems) this._renderSheet();
+    else if (!this._$(".grid.sub .tile")) this._renderSheet();
+    if (open) this._load(open.id);
   }
 
   _renderZoom() {
@@ -1298,7 +1513,13 @@ class BestMediaCard extends HTMLElement {
     if (this._unsubEvents || !this._hass?.connection) return;
     try {
       this._unsubEvents = await this._hass.connection.subscribeMessage(
-        (ev) => (ev && ev.reason === "locks" ? this._fetchLocks() : this._reloadAll()), {
+        (ev) => {
+          if (ev?.reason === "locks") this._fetchLocks();
+          else if (ev?.reason === "time") {
+            clearTimeout(this._timeTimer);
+            this._timeTimer = setTimeout(() => this._fetchTime(), 250);
+          } else this._reloadAll();
+        }, {
         type: "bestmediacard/subscribe",
       });
     } catch (err) {
@@ -1336,6 +1557,8 @@ class BestMediaCard extends HTMLElement {
   disconnectedCallback() {
     this._sizeObs?.disconnect();
     this._sizeObs = null;
+    window.removeEventListener("resize", this._onResize);
+    this._clearFly();
     cancelAnimationFrame(this._sizeRaf);
     clearInterval(this._tick);
     this._tick = null;
@@ -1437,6 +1660,7 @@ const EDITOR_LABELS = {
   show_player_names: "Namen im Player-Schalter anzeigen",
   show_names: "Titel unter den Kacheln",
   show_tile_artist: "Künstler unter den Kacheln",
+  show_time_left: "Restzeit anzeigen (Balken im Player und ⏳ an Kategorien, nur bei Tageslimit)",
   group_by_category: "Nach Kategorien gruppieren (Kategorien pflegst du unter „Kinder-Player“)",
   show_now_playing: "Titel und Künstler im Player (was gerade läuft)",
   tile_size: "Kachelgröße (Mindestbreite, bestimmt die Spaltenzahl automatisch)",
@@ -1544,6 +1768,7 @@ class BestMediaCardEditor extends HTMLElement {
           { name: "show_names", selector: { boolean: {} } },
           { name: "show_tile_artist", selector: { boolean: {} } },
           { name: "group_by_category", selector: { boolean: {} } },
+          { name: "show_time_left", selector: { boolean: {} } },
           { name: "show_now_playing", selector: { boolean: {} } },
           { name: "show_chapter_bar", selector: { boolean: {} } },
           { name: "show_chapters", selector: { boolean: {} } },

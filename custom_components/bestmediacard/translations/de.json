@@ -37,6 +37,66 @@
       "favourite": {
         "name": "Lieblingstitel"
       }
+    },
+    "event": {
+      "playback": {
+        "name": "Wiedergabe",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "started": "Gestartet",
+              "limit_reached": "Limit erreicht",
+              "stopped": "Gestoppt"
+            }
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "play": {
+      "name": "Inhalt abspielen",
+      "description": "Startet eine Kachel aus dem Kinder-Player.",
+      "fields": {
+        "entity_id": {
+          "name": "Player",
+          "description": "Music-Assistant-Player, auf dem gespielt wird."
+        },
+        "content": {
+          "name": "Inhalt",
+          "description": "Name der Kachel, auch als Pfad, z. B. „Hörspiele/Conni“. Bei einem Ordner startet die erste verfügbare Kachel."
+        },
+        "shuffle": {
+          "name": "Zufällig",
+          "description": "Bei einem Ordner eine zufällige Kachel starten."
+        },
+        "max_volume": {
+          "name": "Maximale Lautstärke",
+          "description": "Ist der Player lauter, wird er auf diesen Wert gestellt."
+        },
+        "ignore_locks": {
+          "name": "Sperren ignorieren",
+          "description": "Auch starten, wenn Raum oder Inhalt gerade gesperrt sind oder das Tageslimit erreicht ist."
+        }
+      }
+    },
+    "extend_limit": {
+      "name": "Heute mehr Zeit",
+      "description": "Verlängert das Tageslimit nur für heute. Ohne Kategorie und Inhalt gilt es für alle Limits.",
+      "fields": {
+        "minutes": {
+          "name": "Minuten",
+          "description": "Zusätzliche Minuten."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Name der Kategorie."
+        },
+        "content": {
+          "name": "Inhalt",
+          "description": "Name eines Eintrags oder Ordners."
+        }
+      }
     }
   }
 }

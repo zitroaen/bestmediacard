@@ -50,7 +50,9 @@ class World:
         manager = MagicMock()
         manager.lock_key = lambda e: f"reg-{e}"
         manager.limit_left = lambda ref: self.limit and self.limit - self.t.stats.seconds(self.now.date())
-        self.limit, self.manager = None, manager
+        manager.limit_end = lambda uri: self.mode
+        manager.limit_extra = 600
+        self.limit, self.manager, self.mode = None, manager, "now"
         manager.get_mass().player_queues.get = lambda q: SimpleNamespace(
             current_item=SimpleNamespace(uri=self.uri, media_item=None)
         )
@@ -131,11 +133,51 @@ def test_limit_pauses_once():
     assert w.manager.async_limit_reached.call_count == 1
 
 
+def test_limit_lets_chapter_finish():
+    w = World()
+    w.limit, w.mode = 100, "chapter"
+    w.start()
+    w.wait(101)
+    w.t._on_limit(None)
+    w.manager.async_limit_ending.assert_called_once_with("p", "Album", "chapter")
+    assert w.t.is_ending("p") and not w.manager.async_limit_reached.called
+    w.wait(200)
+    w.t._on_tick(None)  # still the same chapter
+    assert not w.manager.async_limit_reached.called
+    w.uri = "t2"
+    w.t._update("p")
+    w.manager.async_limit_reached.assert_called_once_with("p", "Album")
+    assert not w.t.is_ending("p")
+
+
+def test_limit_episode_has_a_cap():
+    w = World()
+    w.limit, w.mode = 100, "episode"
+    w.start()
+    w.wait(101)
+    w.t._on_limit(None)
+    w.uri = "t2"
+    w.wait(590)
+    w.t._update("p")
+    assert not w.manager.async_limit_reached.called  # next chapter of the same episode
+    w.wait(20)
+    w.t._on_tick(None)
+    assert w.manager.async_limit_reached.called  # 10 minutes longer at most
+    w = World()
+    w.limit, w.mode = 100, "episode"
+    w.start()
+    w.wait(101)
+    w.t._on_limit(None)
+    w.state = "idle"  # episode is over
+    w.t._update("p")
+    w.manager.async_limit_reached.assert_called_once_with("p", "Album", pause=False)
+
+
 def test_limits_lock_content():
     m = manager_mod.Manager.__new__(manager_mod.Manager)
     manager_mod.dt_util = SimpleNamespace(now=lambda: datetime(2026, 12, 23, 18, 0))
     node = lambda i, kind, parent, cat="", limit=0, ov=None: {  # noqa: E731
-        "id": i, "type": kind, "parent": parent, "category": cat, "limit": limit, "overrides": ov or {}
+        "id": i, "type": kind, "order": 0, "parent": parent, "category": cat, "limit": limit, "overrides": ov or {}
     }
     m.config = {
         "categories": [{"id": "hoer", "limit": 30}, {"id": "musik", "limit": 0}],
@@ -149,7 +191,7 @@ def test_limits_lock_content():
         ],
     }
     s = Stats()
-    m.tracker = SimpleNamespace(stats=s)
+    m.tracker = SimpleNamespace(stats=s, pending=lambda kind, key: 0)
     assert m.limit_left("song") is None and m.limit_left("f::u") == 600 and m.limit_left("a") == 1800
     s.add_time(TODAY, "u", "hoer", "r", 600, m._limit_keys("f::u"))
     assert m._limit_lock("f::u")["symbol"] == "hourglass"  # only this entry
@@ -159,6 +201,13 @@ def test_limits_lock_content():
     assert m._limit_lock("mix") is None and m._limit_lock("song") is None  # music stays reachable
     s.add_time(TODAY, "x", "", "r", 300, m._limit_keys("x"))
     assert m._limit_lock("dir") and m._limit_lock("x")  # the whole folder
+    s.add_bonus(TODAY, "dir", 120)
+    assert m._limit_lock("x") is None and m.limit_state("x") == (120, 420)
+    s.add_bonus(TODAY, "*", 60)
+    assert m.limit_left("a") == 60  # more time for everything also opens the category
+    m._cache = {}
+    m._name_of = lambda n: n["id"]
+    assert m._find_node("mix/a")["id"] == "a" and m._find_node("SONG")["id"] == "song"
 
 
 def test_category_is_inherited():
@@ -190,6 +239,8 @@ if __name__ == "__main__":
     test_midnight_and_room_change()
     test_total_survives_pruning()
     test_limit_pauses_once()
+    test_limit_lets_chapter_finish()
+    test_limit_episode_has_a_cap()
     test_limits_lock_content()
     test_category_is_inherited()
     print("stats tests ok")

@@ -46,6 +46,10 @@ class Listening:
     # tracks of the queue; None = unknown (then everything on this player counts)
     uris: list[str] | None = None
     since: float | None = None  # monotonic start of the running stretch
+    free: bool = False  # started by an automation that ignores the limits
+    autoplay: bool = False  # "Don't stop the music" was on before the child started this
+    ending: str | None = None  # time is up, this track (or the episode) may still finish
+    over: float = 0  # seconds played since then
     stopped: bool = False  # paused once because a daily limit was used up
     day: date | None = None  # local day that stretch belongs to
 
@@ -60,6 +64,7 @@ class ListeningTracker:
         self.stats = Stats()
         self._active: dict[str, Listening] = {}
         self._listeners: set[Callable[[], None]] = set()
+        self._save_due = 0.0
         self._unsub_state: Callable[[], None] | None = None
         self._unsub_tick: Callable[[], None] | None = None
         self._unsub_midnight: Callable[[], None] | None = None
@@ -110,10 +115,21 @@ class ListeningTracker:
         category: str,
         ref: str = "",
         nodes: list[str] | None = None,
+        free: bool = False,
+        autoplay: bool = False,
     ) -> None:
         """The child started something on this player."""
         self._settle(entity_id)
-        item = Listening(uri=uri, name=name, category=category, queue_id=queue_id, ref=ref, nodes=nodes or [])
+        item = Listening(
+            uri=uri,
+            name=name,
+            category=category,
+            queue_id=queue_id,
+            ref=ref,
+            nodes=nodes or [],
+            free=free,
+            autoplay=autoplay,
+        )
         self._active[entity_id] = item
         now = dt_util.now()
         room = self._manager.lock_key(entity_id)
@@ -129,6 +145,13 @@ class ListeningTracker:
         self.hass.async_create_background_task(
             self._read_queue(entity_id, item), f"{__name__}.read_queue"
         )
+
+    @callback
+    def async_forget(self, entity_id: str) -> None:
+        """The child is starting something new: the old item is over, not replaced by the parents."""
+        self._settle(entity_id)
+        if self._active.pop(entity_id, None) is not None:
+            self._resubscribe()
 
     @callback
     def async_moved(self, source: str, target: str, queue_id: str) -> None:
@@ -154,6 +177,30 @@ class ListeningTracker:
         """Tile the child last started on this player (as long as nothing else replaced it)."""
         item = self._active.get(entity_id)
         return item.ref or None if item else None
+
+    def had_autoplay(self, entity_id: str) -> bool:
+        item = self._active.get(entity_id)
+        return bool(item and item.autoplay)
+
+    def is_free(self, entity_id: str) -> bool:
+        item = self._active.get(entity_id)
+        return bool(item and item.free)
+
+    def is_ending(self, entity_id: str) -> bool:
+        """The limit is used up, but the running chapter / episode may still finish."""
+        item = self._active.get(entity_id)
+        return bool(item and item.ending is not None and not item.stopped)
+
+    def pending(self, kind: str, key: str) -> float:
+        """Seconds of the running stretch that are not booked yet."""
+        now, today = time.monotonic(), dt_util.now().date()
+        return sum(
+            now - item.since
+            for item in self._active.values()
+            if item.since is not None
+            and item.day == today
+            and (key in item.nodes if kind == "nodes" else item.category == key)
+        )
 
     # ---- internals
 
@@ -196,12 +243,15 @@ class ListeningTracker:
         item = self._active.get(entity_id)
         if item is None or item.since is None or item.day is None:
             return
+        elapsed = time.monotonic() - item.since
+        if item.ending is not None:
+            item.over += elapsed
         self.stats.add_time(
             item.day,
             item.uri,
             item.category,
             self._manager.lock_key(entity_id),
-            time.monotonic() - item.since,
+            elapsed,
             item.nodes,
         )
         item.since = None
@@ -219,19 +269,47 @@ class ListeningTracker:
             self._check_limit(entity_id, item)
         elif playing is None:
             self._active.pop(entity_id)
+            if item.autoplay:
+                self._manager.async_restore_autoplay(item.queue_id)
             self._resubscribe()
+        elif self.is_ending(entity_id):
+            state = self.hass.states.get(entity_id)
+            if state is not None and state.state in ("idle", "off"):  # the episode is over
+                item.stopped = True
+                self._manager.async_limit_reached(entity_id, item.name, pause=False)
         self._sync_tick()
         self._changed()
 
     @callback
     def _check_limit(self, entity_id: str, item: Listening) -> None:
         """Pause once when the time is used up; resuming from the Sonos app stays possible."""
+        if item.free:
+            return
         left = self._manager.limit_left(item.ref)
         if left is None or left > 0:
-            item.stopped = False
-        elif not item.stopped:
-            item.stopped = True
-            self._manager.async_limit_reached(entity_id, item.name)
+            item.stopped, item.ending, item.over = False, None, 0
+            return
+        if item.stopped:
+            return
+        mode = self._manager.limit_end(item.uri)
+        if mode != "now":
+            current = self._current_uri(item)
+            if item.ending is None:
+                item.ending, item.over = current, 0
+                self._manager.async_limit_ending(entity_id, item.name, mode)
+                return
+            same = mode == "episode" or not current or not item.ending or current == item.ending
+            if same and item.over < self._manager.limit_extra:
+                return
+        item.stopped = True
+        self._manager.async_limit_reached(entity_id, item.name)
+
+    def _current_uri(self, item: Listening) -> str:
+        try:
+            queue = self._manager.get_mass().player_queues.get(item.queue_id)
+        except HomeAssistantError:
+            return ""
+        return _uri(getattr(queue, "current_item", None)) or ""
 
     @callback
     def _sync_limit(self) -> None:
@@ -242,7 +320,7 @@ class ListeningTracker:
         lefts = [
             self._manager.limit_left(item.ref)
             for item in self._active.values()
-            if item.since is not None
+            if item.since is not None and not item.free
         ]
         lefts = [left for left in lefts if left is not None and left > 0]
         # further away than the next tick: that one will look again
@@ -311,6 +389,8 @@ class ListeningTracker:
                     "queue_id": item.queue_id,
                     "ref": item.ref,
                     "nodes": item.nodes,
+                    "free": item.free,
+                    "autoplay": item.autoplay,
                     "uris": item.uris,
                 }
                 for entity_id, item in self._active.items()
@@ -318,11 +398,21 @@ class ListeningTracker:
         }
 
     def _save(self, delay: float = 60) -> None:
+        # every call would postpone the pending write, during playback forever
+        now = time.monotonic()
+        if delay and now < self._save_due:
+            return
+        self._save_due = now + delay
         self._store.async_delay_save(self._export, delay)
+
+    @callback
+    def async_changed(self) -> None:
+        self._changed()
 
     @callback
     def _changed(self) -> None:
         self._save()
+        self._manager.async_time_changed()
         for listener in list(self._listeners):
             listener()
 
