@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.21.0";
+const CARD_VERSION = "0.22.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -345,6 +345,7 @@ const STYLE = `
   /* time left of a category: in its heading and at the top of an opened folder */
   .cat { overflow:hidden; }
   .cat .ce { flex:none; }
+  .cat .clock { flex:none; display:flex; } .cat .clock svg { width:1.15em; height:1.15em; fill:currentColor; }
   .cat .ct { flex: 0 1 auto; min-width:0; }
   .ctime { margin-left:auto; flex:none; min-width:0; display:flex; align-items:center; gap:.45em; font-size: calc(var(--font) * 1.1); font-weight:700; line-height:1;
            white-space:nowrap; font-variant-numeric: tabular-nums; }
@@ -966,7 +967,7 @@ class BestMediaCard extends HTMLElement {
         const emoji = c && c.emoji ? `<span class="ce">${esc(c.emoji)}</span>` : "";
         const color = c ? c.color || CAT_COLORS[cats.indexOf(c) % CAT_COLORS.length] : "";
         return `<section class="group" data-n="${part.length}" ${color ? `style="--c:${esc(color)}"` : ""}>
-          <div class="cat ${isLight(color) ? "dark" : ""}" role="heading" aria-level="2" data-cat="${esc(c ? c.id : "")}">${emoji}<span class="ct">${esc(c ? c.name : "Weitere")}</span><span class="ctime"></span></div>
+          <div class="cat ${isLight(color) ? "dark" : ""}" role="heading" aria-level="2" data-cat="${esc(c ? c.id : "")}">${emoji}<span class="ct">${esc(c ? c.name : "Weitere")}</span>${c?.locked ? `<span class="clock" role="img" aria-label="Gesperrt">${icon(P.lock)}</span>` : ""}<span class="ctime"></span></div>
           ${this._tileList(part)}</section>`;
       })
       .join("");

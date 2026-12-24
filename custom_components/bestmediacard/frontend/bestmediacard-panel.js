@@ -182,6 +182,7 @@ class BestMediaCardPanel extends HTMLElement {
       const res = await this._hass.callWS({ type: "bestmediacard/config/get" });
       this._cfg = res.config;
       this._usage = res.usage || {};
+      this._locked = res.locked || [];
       this._dirty = false;
       if (draft) {
         this._cfg = draft;
@@ -524,7 +525,7 @@ class BestMediaCardPanel extends HTMLElement {
           <input data-cf="name" data-i="${i}" value="${esc(c.name)}" placeholder="z. B. Hörspiele" aria-label="Name">
           <label class="lim">Limit <input type="number" inputmode="numeric" min="0" max="1440" step="5" data-cf="limit" data-i="${i}"
             value="${c.limit || ""}" placeholder="–" aria-label="Tageslimit in Minuten"> Min./Tag</label>
-          <small>${count} zugeordnet${c.limit ? ` · heute ${Math.round((this._usage?.categories?.[c.id] || 0) / 60)} Min.` : ""}</small>
+          <small>${(this._locked || []).includes(c.id) ? "🔒 gerade gesperrt · " : ""}${count} zugeordnet${c.limit ? ` · heute ${Math.round((this._usage?.categories?.[c.id] || 0) / 60)} Min.` : ""}</small>
           <button data-act="cat-move" data-i="${i}" data-dir="-1" aria-label="Nach oben" ${i ? "" : "disabled"}>↑</button>
           <button data-act="cat-move" data-i="${i}" data-dir="1" aria-label="Nach unten" ${i < cats.length - 1 ? "" : "disabled"}>↓</button>
           <button class="danger" data-act="cat-del" data-i="${i}" aria-label="Kategorie löschen">✕</button></div>`;
@@ -536,6 +537,7 @@ class BestMediaCardPanel extends HTMLElement {
       einen Sensor mit der Hörzeit von heute.</p>
       <p class="hint">Limit: Ist die Zeit für heute aufgebraucht, stoppt die Wiedergabe und alles in der Kategorie ist
       bis Mitternacht mit ⏳ gesperrt. Leer = kein Limit.</p>
+      <p class="hint">Sperren: Für jede Kategorie gibt es in Home Assistant den Schalter „Sperre Kategorie …“, fürs Dashboard und für Automationen.</p>
       ${rows}
       <button data-act="cat-add">+ Kategorie</button></div>`;
   }
@@ -843,6 +845,11 @@ class BestMediaCardPanel extends HTMLElement {
         <h2>Fortsetzen</h2>
         <label class="cb"><input type="checkbox" data-set="default_resume" ${s.default_resume ? "checked" : ""}>
           Standard: an letzter Stelle fortsetzen (gilt, wenn Ordner/Eintrag „wie übergeordnet“ steht)</label>
+      </div>
+      <div class="panel">
+        <h2>Wenn eine Kategorie per Schalter gesperrt wird</h2>
+        <label class="cb"><input type="checkbox" data-set="category_lock_stops" ${s.category_lock_stops === false ? "" : "checked"}>
+          Laufende Wiedergabe aus dieser Kategorie anhalten</label>
       </div>
       <div class="panel">
         <h2>Nach dem Ende</h2>

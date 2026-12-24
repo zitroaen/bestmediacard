@@ -200,6 +200,13 @@ class ListeningTracker:
         item = self._active.get(entity_id)
         return item.ref or None if item else None
 
+    def active_players(self) -> list[str]:
+        return list(self._active)
+
+    def current_name(self, entity_id: str) -> str:
+        item = self._active.get(entity_id)
+        return item.name if item else ""
+
     def shuffle_choice(self, entity_id: str) -> bool:
         item = self._active.get(entity_id)
         return bool(item and item.choice)

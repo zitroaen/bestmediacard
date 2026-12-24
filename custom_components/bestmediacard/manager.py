@@ -214,6 +214,8 @@ SETTINGS_SCHEMA = vol.Schema(
         vol.Optional("limit_end", default="now"): vol.In(LIMIT_ENDS),
         # nothing else after the end (switches off "Don't stop the music" of Music Assistant)
         vol.Optional("no_autoplay", default=True): bool,
+        # locking a category pauses what is playing from it
+        vol.Optional("category_lock_stops", default=True): bool,
         # finishing the chapter / episode may take at most this many minutes longer
         vol.Optional("limit_extra", default=30): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=180)
@@ -301,7 +303,8 @@ class Manager:
         # shuffle button of the children: entity registry id -> on
         self.shuffle: dict[str, bool] = {}
         # control lock ("Besuch da"): all = every room, players = entity registry id -> locked
-        self.locks: dict[str, Any] = {"all": False, "players": {}}
+        # categories = category id -> locked
+        self.locks: dict[str, Any] = {"all": False, "players": {}, "categories": {}}
         self.config: dict[str, Any] = CONFIG_SCHEMA({})
         self.resume: dict[str, dict[str, Any]] = {}
         self._sessions: dict[str, Session] = {}
@@ -353,6 +356,9 @@ class Manager:
                 "all": bool(stored_locks.get("all")),
                 "players": {
                     str(k): bool(v) for k, v in (stored_locks.get("players") or {}).items() if v
+                },
+                "categories": {
+                    str(k): True for k, v in (stored_locks.get("categories") or {}).items() if v
                 },
             }
         self.shuffle = {str(k): bool(v) for k, v in (await self._shuffle_store.async_load() or {}).items()}
@@ -407,6 +413,11 @@ class Manager:
                 if target["category"] not in known:
                     target["category"] = ""
         self.config = new
+        gone = [key for key in self.locks["categories"] if key not in known]
+        for key in gone:
+            del self.locks["categories"][key]
+        if gone:
+            self._locks_store.async_delay_save(lambda: self.locks, 0)
         # caches stay valid: they are keyed by source uri/type/sort, not by folder
         await self._store.async_save(self.config)
         self._schedule_refresh()
@@ -633,6 +644,46 @@ class Manager:
                 self.locks["players"].pop(key, None)
         self._locks_store.async_delay_save(lambda: self.locks, 0)
         self._notify("locks")
+
+    def category_locked(self, category_id: str) -> bool:
+        return bool(category_id and self.locks["categories"].get(category_id))
+
+    @callback
+    def async_set_category_lock(self, category_id: str, locked: bool) -> None:
+        """Lock/unlock everything of one category (switch entity)."""
+        if self.category_locked(category_id) == locked:
+            return
+        if locked:
+            self.locks["categories"][category_id] = True
+        else:
+            self.locks["categories"].pop(category_id, None)
+        self._locks_store.async_delay_save(lambda: self.locks, 0)
+        if locked:
+            for entity_id in self.tracker.active_players():
+                self._pause_if_category_locked(entity_id)
+        self._notify("locks")  # switches
+        self._notify("schedule")  # tiles on the cards
+
+    def _ref_category_locked(self, ref: str) -> bool:
+        node_id, _, uri = ref.partition(REF_SEP)
+        return self.category_locked(self._category(node_id, uri or None))
+
+    @callback
+    def _pause_if_category_locked(self, entity_id: str) -> None:
+        ref = self.tracker.current_ref(entity_id)
+        state = self.hass.states.get(entity_id)
+        if (
+            not ref
+            or not self.settings.get("category_lock_stops", True)
+            or not self._ref_category_locked(ref)
+            or state is None
+            or state.state != "playing"
+        ):
+            return
+        self.hass.async_create_task(
+            self.hass.services.async_call("media_player", "media_pause", {"entity_id": entity_id})
+        )
+        self._fire("stopped", entity_id, self.tracker.current_name(entity_id))
 
     def _check_unlocked(self, *entity_ids: str) -> None:
         for entity_id in entity_ids:
@@ -1002,8 +1053,12 @@ class Manager:
         self._notify("schedule")
 
     def _limit_lock(self, ref: str) -> dict[str, Any] | None:
-        """Lock (hourglass) once the time for today is used up."""
-        if self.limit_left(ref, not self._mixed_folder(ref)) == 0:
+        """Category switched off by the parents, or the time for today is used up (hourglass)."""
+        mixed = self._mixed_folder(ref)
+        if not mixed and self._ref_category_locked(ref):
+            stop = self.settings.get("category_lock_stops", True)
+            return {"mode": "lock", "symbol": "lock", "stop": stop}
+        if self.limit_left(ref, not mixed) == 0:
             return {"mode": "lock", "symbol": "hourglass", "stop": True}
         return None
 
@@ -1178,7 +1233,8 @@ class Manager:
         state = self.hass.states.get(entity_id)
         if ref is None or (state is not None and state.state == "playing"):
             return
-        if self.tracker.is_free(entity_id) or self.tracker.is_ending(entity_id):
+        locked = self._ref_category_locked(ref)
+        if not locked and (self.tracker.is_free(entity_id) or self.tracker.is_ending(entity_id)):
             return
         lock = self._ref_lock(ref, dt_util.now())
         if lock and lock["stop"]:
@@ -1345,7 +1401,9 @@ class Manager:
             "folder": {"id": folder_id, "parent": folder["parent"] if folder else None},
             "shuffle_choice": choice,
             "items": items,
-            "categories": self.config["categories"],
+            "categories": [
+                {**c, "locked": self.category_locked(c["id"])} for c in self.config["categories"]
+            ],
         }
 
     async def _folder_preview(
@@ -1722,6 +1780,7 @@ class Manager:
                     offset=index - tracks.index(current),
                 )
                 self._resubscribe()
+        self._pause_if_category_locked(entity_id)  # playing on into a locked category
         self._notify("queue")
 
     def shuffle_on(self, entity_id: str) -> bool:

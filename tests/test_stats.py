@@ -190,6 +190,7 @@ def test_limits_lock_content():
             node("x", "media", "dir"),
         ],
     }
+    m.locks = {"categories": {}}
     s = Stats()
     m.tracker = SimpleNamespace(stats=s, pending=lambda kind, key: 0)
     assert m.limit_left("song") is None and m.limit_left("f::u") == 600 and m.limit_left("a") == 1800
@@ -199,6 +200,10 @@ def test_limits_lock_content():
     s.add_time(TODAY, "v", "hoer", "r", 1200, m._limit_keys("f::v"))
     assert m._limit_lock("f") and m._limit_lock("a")  # the whole category
     assert m._limit_lock("mix") is None and m._limit_lock("song") is None  # music stays reachable
+    m.locks["categories"]["musik"] = True  # switched off by the parents
+    assert m._limit_lock("song")["symbol"] == "lock" and m._limit_lock("mix") is None
+    m.locks["categories"].clear()
+    assert m._limit_lock("song") is None
     s.add_time(TODAY, "x", "", "r", 300, m._limit_keys("x"))
     assert m._limit_lock("dir") and m._limit_lock("x")  # the whole folder
     s.add_bonus(TODAY, "dir", 120)
