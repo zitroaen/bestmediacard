@@ -1,5 +1,6 @@
 """Lock switches: temporarily lock the card for single rooms or for all of them.
 
+One switch per category locks its content in every room (see CategoryLockSwitch).
 One switch locks everything, plus one switch per Music Assistant player. On = locked:
 the card can no longer start, pause, skip, change the volume or move music in that room.
 Playback that is already running keeps going. The state survives restarts.
@@ -51,6 +52,30 @@ async def async_setup_entry(
     async_add_entities(
         [AllLockSwitch(manager, device), *player_switches(list(registry.entities.values()))]
     )
+
+    categories: set[str] = set()
+    prefix = f"{DOMAIN}_lock_category_"
+
+    @callback
+    def sync_categories() -> None:
+        wanted = {c["id"] for c in manager.config["categories"]}
+        # switches of deleted categories disappear (also those deleted while HA was off)
+        for ent in er.async_entries_for_config_entry(registry, entry.entry_id):
+            if ent.unique_id.startswith(prefix) and ent.unique_id.removeprefix(prefix) not in wanted:
+                registry.async_remove(ent.entity_id)
+        new = [CategoryLockSwitch(manager, device, c) for c in wanted - categories]
+        categories.clear()
+        categories.update(wanted)
+        if new:
+            async_add_entities(new)
+
+    @callback
+    def on_config(event: dict[str, Any]) -> None:
+        if event.get("reason") == "config":
+            sync_categories()
+
+    sync_categories()
+    entry.async_on_unload(manager.async_subscribe(on_config))
 
     @callback
     def on_registry(event: Event) -> None:
@@ -133,3 +158,37 @@ class PlayerLockSwitch(_LockSwitch):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self._manager.async_set_lock(self._key, False)
+
+
+class CategoryLockSwitch(_LockSwitch):
+    """Locks all content of one category in every room. On = locked."""
+
+    def __init__(self, manager: Manager, device: DeviceInfo, category: str) -> None:
+        super().__init__(manager, device)
+        self._category = category
+        self._attr_unique_id = f"{DOMAIN}_lock_category_{category}"
+        self._attr_name = self._label()
+
+    def _label(self) -> str:
+        return f"Sperre Kategorie {self._manager.category_name(self._category) or ''}".strip()
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+
+        @callback
+        def renamed(event: dict[str, Any]) -> None:
+            if event.get("reason") == "config" and self._manager.category_name(self._category):
+                self._attr_name = self._label()
+                self.async_write_ha_state()
+
+        self.async_on_remove(self._manager.async_subscribe(renamed))
+
+    @property
+    def is_on(self) -> bool:
+        return self._manager.category_locked(self._category)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self._manager.async_set_category_lock(self._category, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self._manager.async_set_category_lock(self._category, False)

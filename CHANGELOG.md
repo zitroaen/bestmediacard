@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.22.0] - 2026-12-24
+
+### Neu
+- **Kategorien per Schalter sperren:** Für jede Kategorie gibt es die Entität „Sperre Kategorie …“ (an = gesperrt). Alle Kacheln der Kategorie tragen dann auf jeder Karte ein Schloss und lassen sich nicht starten, in allen Räumen. Der Schalter bleibt über Neustarts erhalten und folgt Umbenennungen.
+- Laufende Wiedergabe aus der Kategorie wird beim Sperren angehalten. In den Einstellungen der Eltern-Ansicht abschaltbar.
+
 ## [0.21.0] - 2026-12-24
 
 ### Neu

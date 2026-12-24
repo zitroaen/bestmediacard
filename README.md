@@ -180,6 +180,26 @@ In der Eltern-Ansicht unter *Weiterspielen*, für Ordner, Einträge und (über *
 - **Danach nichts mehr spielen** (Standard) oder **Danach den Rest weiterspielen**: Tippt das Kind ein Lied an, laufen danach die übrigen Kacheln des Ordners oder der Playlist. Höchstens 300 Lieder bzw. 15 Alben.
 - **Reihenfolge:** Das Kind entscheidet mit dem Zufalls-Knopf 🔀 (Standard bei Liedern), immer der Reihe nach (Standard bei Hörbüchern) oder immer zufällig. Bei Alben werden ganze Folgen gemischt, nie die Kapitel.
 
+## Kategorien sperren
+
+Für jede Kategorie gibt es unter dem Gerät **Kinder-Player** den Schalter „Sperre Kategorie …“, z. B. `switch.kinder_player_sperre_kategorie_horspiele`. An = gesperrt:
+
+- Alle Kacheln der Kategorie tragen ein 🔒 und lassen sich in keinem Raum starten. Andere Kategorien bleiben frei.
+- Was gerade daraus spielt, wird angehalten (in der Eltern-Ansicht unter *Einstellungen* abschaltbar).
+- Entsperren hebt nur diesen Schalter auf. Ein erreichtes Tageslimit oder eine Zeitsteuerung gilt weiter.
+- Ein Ordner bleibt offen, wenn darin auch andere Kategorien liegen.
+
+```yaml
+# abends keine Hörspiele mehr starten
+triggers:
+  - trigger: time
+    at: "19:30:00"
+actions:
+  - action: switch.turn_on
+    target:
+      entity_id: switch.kinder_player_sperre_kategorie_horspiele
+```
+
 ## Tageslimit
 
 In der Eltern-Ansicht lässt sich bei Einträgen, Ordnern, einzelnen Titeln automatischer Ordner und Kategorien ein Limit in Minuten pro Tag eintragen. Ist es aufgebraucht:
