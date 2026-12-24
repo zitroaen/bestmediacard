@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.21.0] - 2026-12-24
+
+### Neu
+- **Weiterspielen:** Für Ordner, Einträge und einzelne Kacheln automatischer Ordner lässt sich wählen, was nach dem Ende passiert: nichts mehr (Standard, wie bisher) oder der Rest des Ordners bzw. der Playlist. Gespielt werden erst die folgenden Kacheln, dann die davor. Gesperrte und ausgeblendete werden übersprungen, bei eigenen Ordnern zählt nur dieselbe Kategorie.
+- **Zufalls-Knopf für Kinder** im Player und oben im geöffneten Ordner, wenn Lieder nacheinander laufen oder eine ganze Playlist spielt. Das angetippte Lied kommt immer zuerst, die Wahl merkt sich der Player. Alternativ legt ihr „Immer der Reihe nach“ oder „Immer zufällig“ fest. Abschaltbar mit `show_shuffle: false`.
+- Kapitel eines Hörbuchs bleiben immer in der richtigen Reihenfolge, auch wenn vorher Lieder gemischt wurden.
+- Beim Weiterspielen wandern Markierung, Hörzeit, Tageslimit und „Zuletzt gehört“ zur laufenden Kachel mit.
+
+### Behoben
+- In schmalen Kategorien verdrängte der Balken fürs Tageslimit den Namen, und die Minuten liefen über den Rand. Jetzt hat der Name Vorrang.
+
 ## [0.20.0] - 2026-12-23
 
 ### Neu

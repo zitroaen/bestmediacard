@@ -50,6 +50,10 @@ class Listening:
     autoplay: bool = False  # "Don't stop the music" was on before the child started this
     ending: str | None = None  # time is up, this track (or the episode) may still finish
     over: float = 0  # seconds played since then
+    choice: bool = False  # the shuffle button of the children applies
+    building: bool = False  # the rest of the folder is still being added to the queue
+    # playing on: track uri -> tile it belongs to
+    parts: dict[str, dict[str, Any]] = field(default_factory=dict)
     stopped: bool = False  # paused once because a daily limit was used up
     day: date | None = None  # local day that stretch belongs to
 
@@ -117,6 +121,8 @@ class ListeningTracker:
         nodes: list[str] | None = None,
         free: bool = False,
         autoplay: bool = False,
+        choice: bool = False,
+        building: bool = False,
     ) -> None:
         """The child started something on this player."""
         self._settle(entity_id)
@@ -129,6 +135,8 @@ class ListeningTracker:
             nodes=nodes or [],
             free=free,
             autoplay=autoplay,
+            choice=choice,
+            building=building,
         )
         self._active[entity_id] = item
         now = dt_util.now()
@@ -147,6 +155,19 @@ class ListeningTracker:
         )
 
     @callback
+    def async_queue_ready(
+        self, entity_id: str, parts: dict[str, dict[str, Any]], uris: list[str]
+    ) -> None:
+        """The whole folder is in the queue now; from here on every tile counts for itself."""
+        item = self._active.get(entity_id)
+        if item is None:
+            return
+        item.building = False
+        item.parts = parts
+        item.uris = uris or None
+        self._update(entity_id)
+
+    @callback
     def async_forget(self, entity_id: str) -> None:
         """The child is starting something new: the old item is over, not replaced by the parents."""
         self._settle(entity_id)
@@ -163,6 +184,7 @@ class ListeningTracker:
         item = self._active.pop(source, None)
         if item is not None:
             item.queue_id = queue_id
+            item.building = False
             self._active[target] = item
             self._update(target)
         self._resubscribe()
@@ -177,6 +199,14 @@ class ListeningTracker:
         """Tile the child last started on this player (as long as nothing else replaced it)."""
         item = self._active.get(entity_id)
         return item.ref or None if item else None
+
+    def shuffle_choice(self, entity_id: str) -> bool:
+        item = self._active.get(entity_id)
+        return bool(item and item.choice)
+
+    def is_building(self, entity_id: str) -> bool:
+        item = self._active.get(entity_id)
+        return bool(item and item.building)
 
     def had_autoplay(self, entity_id: str) -> bool:
         item = self._active.get(entity_id)
@@ -207,7 +237,7 @@ class ListeningTracker:
     async def _read_queue(self, entity_id: str, item: Listening) -> None:
         """Remember the queue: other music started elsewhere later must not count."""
         await asyncio.sleep(5)
-        if self._active.get(entity_id) is not item:
+        if self._active.get(entity_id) is not item or item.building or item.uris is not None:
             return
         try:
             rows = await self._manager.get_mass().player_queues.get_queue_items(
@@ -217,7 +247,7 @@ class ListeningTracker:
             _LOGGER.debug("Queue of %s not readable: %s", entity_id, err)
             return
         uris = [u for u in (_uri(row) for row in rows) if u]
-        if uris and len(rows) < QUEUE_LIMIT:
+        if uris and len(rows) < QUEUE_LIMIT and not item.building and item.uris is None:
             item.uris = uris
             self._update(entity_id)
 
@@ -264,9 +294,11 @@ class ListeningTracker:
         self._settle(entity_id)
         playing = self._is_playing(entity_id, item)
         if playing:
+            was_ending = self.is_ending(entity_id)
+            moved_on = self._next_part(entity_id, item)
             item.since = time.monotonic()
             item.day = dt_util.now().date()
-            self._check_limit(entity_id, item)
+            self._check_limit(entity_id, item, stop_now=was_ending and moved_on)
         elif playing is None:
             self._active.pop(entity_id)
             if item.autoplay:
@@ -281,7 +313,29 @@ class ListeningTracker:
         self._changed()
 
     @callback
-    def _check_limit(self, entity_id: str, item: Listening) -> None:
+    def _next_part(self, entity_id: str, item: Listening) -> bool:
+        """Playing on: count the running track for its own tile."""
+        if not item.parts:
+            return False
+        part = item.parts.get(self._current_uri(item))
+        if part is None or part["ref"] == item.ref:
+            return False
+        item.ref, item.uri, item.name = part["ref"], part["uri"], part["name"]
+        item.category, item.nodes = part["category"], part["nodes"]
+        item.ending, item.over = None, 0
+        self.stats.note_title(item.uri, item.name, item.category)
+        self.stats.last = {
+            "name": item.name,
+            "category": item.category,
+            "room": self._manager.lock_key(entity_id),
+            "started": dt_util.now().isoformat(timespec="seconds"),
+        }
+        tracks = [u for u, p in item.parts.items() if p["ref"] == item.ref]
+        self._manager.async_part_changed(entity_id, part, tracks)
+        return True
+
+    @callback
+    def _check_limit(self, entity_id: str, item: Listening, stop_now: bool = False) -> None:
         """Pause once when the time is used up; resuming from the Sonos app stays possible."""
         if item.free:
             return
@@ -292,7 +346,7 @@ class ListeningTracker:
         if item.stopped:
             return
         mode = self._manager.limit_end(item.uri)
-        if mode != "now":
+        if mode != "now" and not stop_now:  # the song that may finish is over
             current = self._current_uri(item)
             if item.ending is None:
                 item.ending, item.over = current, 0
@@ -392,6 +446,8 @@ class ListeningTracker:
                     "free": item.free,
                     "autoplay": item.autoplay,
                     "uris": item.uris,
+                    "choice": item.choice,
+                    "parts": item.parts,
                 }
                 for entity_id, item in self._active.items()
             },

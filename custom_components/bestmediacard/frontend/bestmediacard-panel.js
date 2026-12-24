@@ -31,6 +31,12 @@ const uid = () =>
   (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).slice(0, 12);
 
 const SORT_LABEL = { natural: "Name (Folge 2 vor Folge 10)", year: "Jahr aufsteigend", year_desc: "Jahr absteigend", source: "Wie in der Quelle" };
+const ORDER_LABEL = {
+  auto: "Standard: Lieder darf das Kind mischen, Hörbücher nicht",
+  child: "Kind entscheidet (Zufalls-Knopf)",
+  fixed: "Immer der Reihe nach",
+  random: "Immer zufällig",
+};
 const RESUME_LABEL = { inherit: "Wie übergeordneter Ordner", on: "Ja, an letzter Stelle fortsetzen", off: "Nein, immer von vorne" };
 const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const SYMBOL_LABEL = { moon: "🌙 Mond (schläft gerade)", lock: "🔒 Schloss", hourglass: "⏳ Sanduhr (später wieder)" };
@@ -597,6 +603,30 @@ class BestMediaCardPanel extends HTMLElement {
     </div></div>`;
   }
 
+  /** Same rule as the backend: own setting, otherwise the nearest folder above. */
+  _effectiveAfter(n) {
+    const seen = new Set();
+    while (n && !seen.has(n.id)) {
+      seen.add(n.id);
+      if (n.after && n.after !== "inherit") return n.after === "continue";
+      n = n.parent ? this._node(n.parent) : null;
+    }
+    return false;
+  }
+
+  /** What happens after a tile: nothing, or the other tiles of the folder. */
+  _renderAfter(value, inherited, attrs, folder) {
+    const opts = {
+      inherit: `Wie ${folder ? "übergeordnet" : "der Ordner"} (${inherited ? "Rest weiterspielen" : "nichts mehr"})`,
+      stop: "Danach nichts mehr spielen",
+      continue: "Danach den Rest weiterspielen",
+    };
+    return `<label>${folder ? "Nach jeder Kachel in diesem Ordner" : "Wenn der Eintrag zu Ende ist"}</label>
+      <select ${attrs}>${Object.entries(opts)
+        .map(([k, l]) => `<option value="${k}" ${k === (value || "inherit") ? "selected" : ""}>${esc(l)}</option>`)
+        .join("")}</select>`;
+  }
+
   /** All folders something can be put into; `moving` = node that cannot go into itself. */
   _renderFolderSelect(value, moving, attrs) {
     const blocked = moving ? this._withChildren(moving) : new Set();
@@ -685,6 +715,7 @@ class BestMediaCardPanel extends HTMLElement {
       <input data-of="image" data-ovr="${esc(uri)}" value="${esc(ov.image)}" placeholder="/local/kinder/bild.png">
       ${this._renderCatSelect(ov.category, this._effectiveCat(n), uri)}
       ${this._renderLimit(ov.limit, this._usage?.nodes?.[`${n.id}::${uri}`], `data-of="limit" data-ovr="${esc(uri)}"`, "der Eintrag")}
+      ${this._renderAfter(ov.after, this._effectiveAfter(n), `data-of="after" data-ovr="${esc(uri)}"`, false)}
       ${this._renderSchedule(ov.schedule, uri)}
       <div class="row actions"><button class="danger" data-act="ovr-reset" data-uri="${esc(uri)}">Anpassung entfernen</button></div>
     </div>`;
@@ -777,6 +808,18 @@ class BestMediaCardPanel extends HTMLElement {
           "Zeitsteuerung",
           this._schedText(n.schedule),
           this._renderSchedule(n.schedule) + (n.type === "folder" ? '<p class="hint">Gilt für alles in diesem Ordner.</p>' : "")
+        )}
+        ${this._section(
+          "after",
+          "Weiterspielen",
+          (this._effectiveAfter(n) ? "danach der Rest" : "danach Schluss") +
+            ({ child: ", Kind mischt", fixed: ", der Reihe nach", random: ", zufällig" }[n.order_mode] || ""),
+          this._renderAfter(n.after, n.parent ? this._effectiveAfter(this._node(n.parent)) : false, 'data-field="after"', n.type === "folder") +
+            `<p class="hint">„Rest“ sind die anderen ${
+              dynamic ? "Kacheln dieses Ordners" : "Einträge im selben Ordner mit derselben Kategorie"
+            }: erst die folgenden, dann die davor. Gesperrte und ausgeblendete werden übersprungen.</p>
+            <label>Reihenfolge</label>${this._select("order_mode", "order_mode", n.order_mode || "auto", ORDER_LABEL)}
+            <p class="hint">Darf das Kind entscheiden, erscheint der Zufalls-Knopf im Player und oben im geöffneten Ordner.</p>`
         )}
         ${this._section("resume", "Fortsetzen", { inherit: "wie übergeordnet", on: "an letzter Stelle", off: "immer von vorne" }[n.resume || "inherit"], this._select("resume", "resume", n.resume || "inherit", RESUME_LABEL))}
         ${this._section(
