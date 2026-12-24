@@ -210,6 +210,62 @@ def test_limits_lock_content():
     assert m._find_node("mix/a")["id"] == "a" and m._find_node("SONG")["id"] == "song"
 
 
+def test_plan_for_playing_on():
+    import asyncio
+
+    m = manager_mod.Manager.__new__(manager_mod.Manager)
+    node = lambda i, kind, order, cat="", after="inherit", mode="auto", parent=None, **k: {  # noqa: E731
+        "id": i, "type": kind, "order": order, "category": cat, "after": after, "order_mode": mode, "parent": parent,
+        "overrides": {}, "excluded": [], "hidden": False, "uri": "", "source": {"type": "manual"}, "name": i, **k,
+    }
+    songs = [f"spotify://track/{i}" for i in range(4)]
+    lst = node("list", "folder", 0, after="continue", excluded=[songs[1]], source={"type": "playlist"},
+               overrides={songs[3]: {"after": "stop"}})
+    m.config = {"categories": [], "nodes": [
+        lst,
+        node("x", "media", 1, "a", "continue", uri="spotify://album/1"),
+        node("y", "media", 2, "a", uri="spotify://album/2"),
+        node("z", "media", 3, "b", uri="spotify://album/3"),
+        node("p", "media", 4, "b", uri="spotify://playlist/1"),
+    ]}
+
+    async def source(_src):
+        return [{"uri": u, "name": u} for u in songs]
+
+    m.list_source = source
+    m._ref_lock = lambda ref, now: {"stop": True} if ref.endswith("/2") and "list" in ref else None
+    m.shuffle_on = lambda e: True
+    m._name_of = lambda n: n["id"]
+    manager_mod.dt_util = SimpleNamespace(now=lambda: datetime(2026, 12, 24, 18, 0))
+    plan = lambda ref, force=False: asyncio.run(m._plan("e", ref, force))  # noqa: E731
+    p = plan(f"list::{songs[0]}")
+    assert [t["uri"] for t in p["rest"]] == [songs[3]]  # hidden and locked ones are skipped
+    assert p["choice"] and p["shuffle"] and p["songs"]
+    assert [t["uri"] for t in plan(f"list::{songs[2]}", True)["rest"]] == [songs[3], songs[0]]
+    assert plan(f"list::{songs[3]}")["rest"] == []  # own setting of a single tile
+    p = plan("x")
+    assert [t["ref"] for t in p["rest"]] == ["y"] and not p["shuffle"] and not p["choice"]
+    assert plan("y")["rest"] == [] and plan("p")["choice"]  # a whole playlist as one tile can be mixed
+    lst["order_mode"] = "fixed"
+    p = plan(f"list::{songs[0]}")
+    assert not p["shuffle"] and not p["choice"]
+
+
+def test_playing_on_counts_for_the_running_tile():
+    w = World()
+    w.start()
+    part = lambda r, n: {"ref": r, "uri": r, "name": n, "category": "", "nodes": [r]}  # noqa: E731
+    w.t.async_queue_ready("p", {"t1": part("", "Album"), "t2": part("two", "Zwei")}, ["t1", "t2"])
+    w.wait(30)
+    w.uri = "t2"
+    w.t._update("p")
+    w.wait(20)
+    w.t._update("p")
+    s = w.t.stats
+    assert s.part("nodes", "two", TODAY) == 20 and s.seconds(TODAY) == 50
+    assert s.last["name"] == "Zwei" and s.starts(TODAY) == 1 and w.t.current_ref("p") == "two"
+
+
 def test_category_is_inherited():
     m = manager_mod.Manager.__new__(manager_mod.Manager)
     node = lambda i, parent, cat, ov=None: {  # noqa: E731
@@ -242,5 +298,7 @@ if __name__ == "__main__":
     test_limit_lets_chapter_finish()
     test_limit_episode_has_a_cap()
     test_limits_lock_content()
+    test_plan_for_playing_on()
+    test_playing_on_counts_for_the_running_tile()
     test_category_is_inherited()
     print("stats tests ok")

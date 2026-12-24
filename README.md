@@ -79,6 +79,7 @@ theme: auto                   # auto (folgt dem Betriebssystem) | light | dark |
 show_player_names: true       # Namen im Player-Schalter
 show_names: false             # Titel unter den Kacheln
 show_tile_artist: false       # Künstler unter den Kacheln
+show_shuffle: true            # Zufalls-Knopf, wenn Lieder nacheinander laufen
 show_time_left: true          # Restzeit bei Tageslimit im Player und an Kacheln mit eigenem Limit
 category_time: bar            # verbleibendes Limit oben in der Kategorie: bar (Balken + Minuten) | minutes | off
 group_by_category: true       # Kacheln nach Kategorien gruppieren (falls welche angelegt sind)
@@ -171,6 +172,13 @@ Unter dem Gerät **Kinder-Player** gibt es diese Sensoren:
 | Lieblingstitel | meiste Hörzeit in 30 Tagen, Top 10 im Attribut `top` |
 
 Gezählt wird nur, was über die Karte gestartet wurde, und nur solange es spielt. Startet ihr in der Sonos-App etwas anderes, zählt das nicht. Wochen- und Monatsverläufe baut Home Assistant aus „Hörzeit heute“ selbst (Statistik-Diagramm, Typ *Änderung*). Nach 90 Tagen löscht die Integration ihre Tagesdaten.
+
+## Weiterspielen und Zufall
+
+In der Eltern-Ansicht unter *Weiterspielen*, für Ordner, Einträge und (über *Anpassen*) einzelne Kacheln:
+
+- **Danach nichts mehr spielen** (Standard) oder **Danach den Rest weiterspielen**: Tippt das Kind ein Lied an, laufen danach die übrigen Kacheln des Ordners oder der Playlist. Höchstens 300 Lieder bzw. 15 Alben.
+- **Reihenfolge:** Das Kind entscheidet mit dem Zufalls-Knopf 🔀 (Standard bei Liedern), immer der Reihe nach (Standard bei Hörbüchern) oder immer zufällig. Bei Alben werden ganze Folgen gemischt, nie die Kapitel.
 
 ## Tageslimit
 

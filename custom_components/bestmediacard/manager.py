@@ -34,12 +34,15 @@ from homeassistant.util import dt as dt_util
 from .schedule import MODES, SYMBOLS, is_locked, next_boundary, parse_time
 from .tracker import ListeningTracker
 from .const import (
+    AFTER_MODES,
     DEFAULT_SETTINGS,
     IMAGE_URL,
     DOMAIN,
     LIMIT_ENDS,
     LOCKS_STORAGE_KEY,
     MA_DOMAIN,
+    ORDER_MODES,
+    SHUFFLE_STORAGE_KEY,
     NODE_FOLDER,
     NODE_MEDIA,
     REF_SEP,
@@ -59,8 +62,15 @@ try:  # music_assistant_models ships with the HA Music Assistant integration
     from music_assistant_models.enums import QueueOption
 
     QUEUE_REPLACE: Any = QueueOption.REPLACE
+    QUEUE_ADD: Any = QueueOption.ADD
 except ImportError:  # pragma: no cover
     QUEUE_REPLACE = "replace"
+    QUEUE_ADD = "add"
+
+# playing on: more would only make the queue slow
+MAX_FOLLOWING_TRACKS = 300
+MAX_FOLLOWING_ALBUMS = 15
+ADD_BATCH = 10  # a new tap waits for the running batch
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -151,6 +161,7 @@ OVERRIDE_SCHEMA = vol.Schema(
         vol.Optional("limit", default=0): LIMIT,
         vol.Optional("name", default=""): str,
         vol.Optional("image", default=""): str,
+        vol.Optional("after", default="inherit"): vol.In(AFTER_MODES),
         vol.Optional("category", default=""): str,
         vol.Optional("schedule", default=dict): SCHEDULE_SCHEMA,
     },
@@ -182,6 +193,8 @@ NODE_SCHEMA = vol.Schema(
         vol.Optional("order", default=0): vol.Coerce(int),
         vol.Optional("hidden", default=False): bool,
         vol.Optional("resume", default="inherit"): vol.In(RESUME_MODES),
+        vol.Optional("after", default="inherit"): vol.In(AFTER_MODES),
+        vol.Optional("order_mode", default="auto"): vol.In(ORDER_MODES),
         vol.Optional("uri", default=""): URI,
         vol.Optional("source", default=dict): SOURCE_SCHEMA,
         # category id; "" = same as the folder above
@@ -251,6 +264,18 @@ def _natural_key(text: str | None) -> list[Any]:
     ]
 
 
+def _is_track(uri: str) -> bool:
+    return bool(re.search(r"[:/]track[:/]", uri))
+
+
+def _is_playlist(uri: str) -> bool:
+    return bool(re.search(r"[:/]playlist[:/]", uri))
+
+
+def _row_uri(row: Any) -> str | None:
+    return getattr(getattr(row, "media_item", None), "uri", None) or getattr(row, "uri", None)
+
+
 @dataclass
 class Session:
     """A playback started from the card for an item with resume enabled."""
@@ -258,6 +283,7 @@ class Session:
     key: str
     queue_id: str
     uris: list[str]
+    offset: int = 0  # queue position of the first track (more than one tile in the queue)
     last_index: int | None = None
     last_pos: float = 0.0
     last_dur: float = 0.0
@@ -271,6 +297,9 @@ class Manager:
         self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._resume_store: Store = Store(hass, STORAGE_VERSION, RESUME_STORAGE_KEY)
         self._locks_store: Store = Store(hass, STORAGE_VERSION, LOCKS_STORAGE_KEY)
+        self._shuffle_store: Store = Store(hass, STORAGE_VERSION, SHUFFLE_STORAGE_KEY)
+        # shuffle button of the children: entity registry id -> on
+        self.shuffle: dict[str, bool] = {}
         # control lock ("Besuch da"): all = every room, players = entity registry id -> locked
         self.locks: dict[str, Any] = {"all": False, "players": {}}
         self.config: dict[str, Any] = CONFIG_SCHEMA({})
@@ -326,6 +355,7 @@ class Manager:
                     str(k): bool(v) for k, v in (stored_locks.get("players") or {}).items() if v
                 },
             }
+        self.shuffle = {str(k): bool(v) for k, v in (await self._shuffle_store.async_load() or {}).items()}
         await self.tracker.async_load()
 
     @callback
@@ -1303,8 +1333,17 @@ class Manager:
 
             items = list(await asyncio.gather(*(tile(n) for n in nodes)))
 
+        # shuffle button at the top of the folder: choose before starting the first song
+        media = [i for i in items if i["kind"] == NODE_MEDIA and i["uri"]]
+        choice = (
+            folder is not None
+            and len(media) > 1
+            and any(self._after(i["id"]) for i in media)
+            and self._order_mode(folder_id, all(_is_track(i["uri"]) for i in media), True) == "child"
+        )
         return {
             "folder": {"id": folder_id, "parent": folder["parent"] if folder else None},
+            "shuffle_choice": choice,
             "items": items,
             "categories": self.config["categories"],
         }
@@ -1448,6 +1487,9 @@ class Manager:
         gen = self._generation.get(entity_id, 0) + 1
         self._generation[entity_id] = gen
 
+        plan = await self._plan(entity_id, ref, force)
+        # an audiobook must never inherit the shuffle setting of the songs before it
+        await self._set_queue_shuffle(queue_id, plan["shuffle"] and not plan["rest"])
         autoplay = await self._stop_autoplay(entity_id, queue_id)
         self.tracker.async_forget(entity_id)
         # resolve once so every link spelling works (falls back to the raw uri)
@@ -1474,15 +1516,233 @@ class Manager:
 
         name, category = self._describe(ref, media)
         self.tracker.async_started(
-            entity_id, queue_id, uri, name or uri, category, ref, self._limit_keys(ref), force, autoplay
+            entity_id, queue_id, uri, name or uri, category, ref, self._limit_keys(ref), force, autoplay,
+            choice=plan["choice"], building=bool(plan["rest"]),
         )
         self._fire("started", entity_id, name or uri, source=source)
 
-        if resume:
-            self.hass.async_create_background_task(
-                self._after_start(entity_id, queue_id, uri, state, gen),
-                f"{__name__}.after_start",
-            )
+        async def finish_start() -> None:
+            if resume:
+                await self._after_start(entity_id, queue_id, uri, state, gen)
+            if plan["rest"]:
+                await self._add_rest(entity_id, queue_id, ref, plan, gen, force)
+
+        if resume or plan["rest"]:
+            self.hass.async_create_background_task(finish_start(), f"{__name__}.after_start")
+        self._notify("queue")
+
+    # ---- playing on and shuffle
+
+    def _after(self, ref: str) -> bool:
+        """Play the other tiles of the folder afterwards? Own setting, then the folders above."""
+        node_id, _, uri = ref.partition(REF_SEP)
+        node = self._node(node_id)
+        if node is not None and uri:
+            own = node["overrides"].get(uri, {}).get("after", "inherit")
+            if own != "inherit":
+                return own == "continue"
+        seen: set[str] = set()
+        while node is not None and node["id"] not in seen:
+            seen.add(node["id"])
+            if node["after"] != "inherit":
+                return node["after"] == "continue"
+            node = self._node(node["parent"])
+        return False
+
+    def _order_mode(self, ref: str, songs: bool, playing_on: bool) -> str:
+        """child / fixed / random for a tile or folder."""
+        node = self._node(ref.split(REF_SEP, 1)[0])
+        seen: set[str] = set()
+        while node is not None and node["id"] not in seen:
+            seen.add(node["id"])
+            if node["order_mode"] != "auto":
+                return node["order_mode"]
+            if not playing_on:
+                break  # a tile of its own only follows its own setting
+            node = self._node(node["parent"])
+        return "child" if songs else "fixed"
+
+    async def _tiles_of(self, ref: str) -> list[dict[str, Any]]:
+        """All tiles next to this one, in order: {ref, uri, name}. Same category only."""
+        node_id, _, uri = ref.partition(REF_SEP)
+        node = self._node(node_id)
+        if node is None:
+            return []
+        if uri:
+            return [
+                {
+                    "ref": f"{node_id}{REF_SEP}{item['uri']}",
+                    "uri": item["uri"],
+                    "name": item["name"],
+                }
+                for item in await self.list_source(node["source"])
+                if item["uri"] not in node["excluded"]
+            ]
+        category = self._category(node_id)
+        return [
+            {"ref": n["id"], "uri": n["uri"], "name": self._name_of(n)}
+            for n in sorted(self.config["nodes"], key=lambda n: n["order"])
+            if n["parent"] == node["parent"]
+            and n["type"] == NODE_MEDIA
+            and n["uri"]
+            and (not n["hidden"] or n["id"] == node_id)
+            and self._category(n["id"]) == category
+        ]
+
+    async def _plan(self, entity_id: str, ref: str, force: bool) -> dict[str, Any]:
+        """What comes after this tile, and in which order."""
+        rest: list[dict[str, Any]] = []
+        songs = False
+        playing_on = self._after(ref)
+        node = self._node(ref) or {}
+        uri = ref.partition(REF_SEP)[2] or node.get("uri", "")
+        if playing_on:
+            try:
+                tiles = await self._tiles_of(ref)
+            except HomeAssistantError as err:
+                _LOGGER.warning("Rest of the folder not available: %s", err)
+                tiles = []
+            at = next((i for i, t in enumerate(tiles) if t["ref"] == ref), None)
+            if at is not None:
+                now = dt_util.now()
+                # from here to the end, then the ones before: every tile once
+                rest = [
+                    t
+                    for t in tiles[at + 1 :] + tiles[:at]
+                    if force or not self._ref_lock(t["ref"], now)
+                ]
+                songs = all(_is_track(t["uri"]) for t in tiles)
+        playing_on = bool(rest)
+        mode = self._order_mode(ref, songs if playing_on else _is_playlist(uri), playing_on)
+        shuffle = mode == "random" or (mode == "child" and self.shuffle_on(entity_id))
+        if playing_on and shuffle and not songs:
+            random.shuffle(rest)  # whole episodes in random order, chapters stay in order
+        return {
+            "rest": rest,
+            "songs": songs,
+            "shuffle": shuffle,
+            # the button in the player only makes sense where single songs get mixed
+            "choice": mode == "child" and (songs or not playing_on),
+        }
+
+    async def _set_queue_shuffle(self, queue_id: str, enabled: bool) -> None:
+        queues = self.get_mass().player_queues
+        if bool(getattr(queues.get(queue_id), "shuffle_enabled", False)) is enabled:
+            return
+        try:
+            await queues.shuffle(queue_id, enabled)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not change shuffle: %s", err)
+
+    async def _queue_rows(self, queue_id: str) -> list[Any]:
+        try:
+            return list(await self.get_mass().player_queues.get_queue_items(queue_id, limit=1000))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Queue not readable: %s", err)
+            return []
+
+    def _part(self, tile: dict[str, Any]) -> dict[str, Any]:
+        """What the statistics and limits need to know about a tile."""
+        name, category = self._describe(tile["ref"], None)
+        return {
+            "ref": tile["ref"],
+            "uri": tile["uri"],
+            "name": name or tile["name"] or tile["uri"],
+            "category": category,
+            "nodes": self._limit_keys(tile["ref"]),
+        }
+
+    async def _add_rest(
+        self, entity_id: str, queue_id: str, ref: str, plan: dict[str, Any], gen: int, force: bool
+    ) -> None:
+        """Append the other tiles while the first one is already playing."""
+        queues = self.get_mass().player_queues
+        rest, songs = plan["rest"], plan["songs"]
+        rows = await self._queue_rows(queue_id)
+        node_id, _, uri = ref.partition(REF_SEP)
+        first = {"ref": ref, "uri": uri or (self._node(node_id) or {}).get("uri", ""), "name": ""}
+        # track uri -> tile it belongs to
+        parts = {u: self._part(first) for u in map(_row_uri, rows) if u}
+        rest = rest[: MAX_FOLLOWING_TRACKS if songs else MAX_FOLLOWING_ALBUMS]
+        size = ADD_BATCH if songs else 1
+        for start in range(0, len(rest), size):
+            batch = rest[start : start + size]
+            # same lock as starting something: a late addition must not end up in the next queue
+            async with self._play_locks.setdefault(entity_id, asyncio.Lock()):
+                if self._generation.get(entity_id) != gen:
+                    return  # something else was started meanwhile
+                try:
+                    await queues.play_media(queue_id, [t["uri"] for t in batch], option=QUEUE_ADD)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Could not add %s to the queue: %s", batch[0]["uri"], err)
+                    continue
+            if not songs:
+                known = len(rows)
+                rows = await self._queue_rows(queue_id)
+                part = self._part(batch[0])
+                for u in map(_row_uri, rows[known:]):
+                    if u:
+                        parts.setdefault(u, part)
+        if songs:
+            rows = await self._queue_rows(queue_id)
+            by_uri = {t["uri"]: t for t in rest}
+            by_name = {t["name"]: t for t in rest}
+            for row in rows:
+                u = _row_uri(row)
+                name = getattr(getattr(row, "media_item", None), "name", None)
+                tile = by_uri.get(u) or by_name.get(name)
+                if u and tile and u not in parts:
+                    parts[u] = self._part(tile)
+        if self._generation.get(entity_id) != gen:
+            return
+        if songs:
+            # the child may have pressed the button while the songs were still being added
+            choice = self.shuffle_on(entity_id) if plan["choice"] else plan["shuffle"]
+            await self._set_queue_shuffle(queue_id, choice)
+        self.tracker.async_queue_ready(entity_id, parts, [u for u in map(_row_uri, rows) if u])
+        self._notify("queue")
+
+    @callback
+    def async_part_changed(self, entity_id: str, part: dict[str, Any], tracks: list[str]) -> None:
+        """The next tile of the folder is playing now."""
+        self._update_session(entity_id)  # the tile before has finished: close its resume position
+        lock = self._play_locks.get(entity_id)
+        if lock is None or not lock.locked():  # a new tap that is waiting must not get lost
+            self._last_play[entity_id] = (part["ref"], 0.0)  # time control looks at the current tile
+        node_id = part["ref"].split(REF_SEP, 1)[0]
+        if len(tracks) > 1 and self._effective_resume(node_id):
+            queue = self.get_mass().player_queues.get(self.player_id(entity_id))
+            index = getattr(queue, "current_index", None)
+            current = _row_uri(getattr(queue, "current_item", None))
+            if index is not None and current in tracks:
+                self._sessions[entity_id] = Session(
+                    key=part["uri"],
+                    queue_id=self.player_id(entity_id),
+                    uris=tracks,
+                    offset=index - tracks.index(current),
+                )
+                self._resubscribe()
+        self._notify("queue")
+
+    def shuffle_on(self, entity_id: str) -> bool:
+        return self.shuffle.get(self.lock_key(entity_id), False)
+
+    async def async_set_shuffle(self, entity_id: str, enabled: bool) -> None:
+        """Shuffle button on the card: remembered per player, applied to running songs at once."""
+        self._check_unlocked(entity_id)
+        self.shuffle[self.lock_key(entity_id)] = enabled
+        self._shuffle_store.async_delay_save(lambda: self.shuffle, 5)
+        if self.tracker.shuffle_choice(entity_id) and not self.tracker.is_building(entity_id):
+            await self._set_queue_shuffle(self.player_id(entity_id), enabled)
+        self._notify("queue")
+
+    def playback(self, entity_id: str) -> dict[str, Any]:
+        """For the card: which tile is playing and whether the shuffle button applies to it."""
+        return {
+            "ref": self.tracker.current_ref(entity_id),
+            "choice": self.tracker.shuffle_choice(entity_id),
+            "shuffle": self.shuffle_on(entity_id),
+        }
 
     def _describe(self, ref: str, media: Any) -> tuple[str, str]:
         """Name and category of a tile for the statistics."""
@@ -1708,6 +1968,8 @@ class Manager:
             return
 
         index = queue.current_index
+        if index is not None:
+            index -= session.offset
         if state == "idle":
             if index == last and session.last_index == last and near_end:
                 self._finish(entity_id, session)

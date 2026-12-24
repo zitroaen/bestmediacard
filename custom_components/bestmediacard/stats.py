@@ -50,6 +50,10 @@ class Stats:
         self.total["n"] += 1
         self.total["since"] = self.total["since"] or day.isoformat()
 
+    def note_title(self, uri: str, name: str, category: str) -> None:
+        """Name of a title that was reached by playing on, not started by a tap."""
+        self.titles[uri] = {"name": name, "category": category}
+
     def add_time(
         self,
         day: date,

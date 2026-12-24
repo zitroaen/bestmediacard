@@ -194,6 +194,25 @@ async def ws_time_left(hass, connection, msg) -> None:
     await _run(hass, connection, msg, get)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/playback",
+        vol.Required("entity_id"): str,
+        vol.Optional("shuffle"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_playback(hass, connection, msg) -> None:
+    """Running tile and shuffle button; with "shuffle" the button is switched."""
+
+    async def run(m: Manager) -> dict[str, Any]:
+        if "shuffle" in msg:
+            await m.async_set_shuffle(msg["entity_id"], msg["shuffle"])
+        return m.playback(msg["entity_id"])
+
+    await _run(hass, connection, msg, run)
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
 @callback
 def ws_subscribe(hass, connection, msg) -> None:
@@ -296,6 +315,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_jump,
         ws_locks,
         ws_time_left,
+        ws_playback,
         ws_subscribe,
         ws_refresh,
         ws_config_get,

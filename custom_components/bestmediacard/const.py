@@ -1,7 +1,7 @@
 """Constants for Best Media Card."""
 
 DOMAIN = "bestmediacard"
-VERSION = "0.20.0"
+VERSION = "0.21.0"
 
 MA_DOMAIN = "music_assistant"
 
@@ -32,6 +32,11 @@ SOURCES = [SOURCE_MANUAL, SOURCE_PLAYLIST, SOURCE_ARTIST, SOURCE_ALBUM]
 SORTS = ["natural", "year", "year_desc", "source"]
 # what happens when a daily limit is used up while something plays
 LIMIT_ENDS = ["now", "chapter", "episode"]
+# after a tile has finished: nothing, or the other tiles of the same folder
+AFTER_MODES = ["inherit", "stop", "continue"]
+# auto = the child decides for songs, chapters always stay in order
+ORDER_MODES = ["auto", "child", "fixed", "random"]
+SHUFFLE_STORAGE_KEY = f"{DOMAIN}.shuffle"
 RESUME_MODES = ["inherit", "on", "off"]
 
 DEFAULT_SETTINGS = {

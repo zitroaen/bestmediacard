@@ -1,5 +1,5 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.20.0";
+const CARD_VERSION = "0.21.0";
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -16,6 +16,7 @@ const P = {
   moon: "M17.75,4.09L15.22,6.03L16.13,9.09L13.5,7.28L10.87,9.09L11.78,6.03L9.25,4.09L12.44,4L13.5,1L14.56,4L17.75,4.09M21.25,11L19.61,12.25L20.2,14.23L18.5,13.06L16.8,14.23L17.39,12.25L15.75,11L17.81,10.95L18.5,9L19.19,10.95L21.25,11M18.97,15.95C19.8,15.87 20.69,17.05 20.16,17.8C19.84,18.25 19.5,18.67 19.08,19.07C15.17,23 8.84,23 4.94,19.07C1.03,15.17 1.03,8.83 4.94,4.93C5.34,4.53 5.76,4.17 6.21,3.85C6.96,3.32 8.14,4.21 8.06,5.04C7.79,7.9 8.75,10.87 10.95,13.06C13.14,15.26 16.1,16.22 18.97,15.95Z",
   lock: "M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z",
   hourglass: "M6,2V8H6V8L10,12L6,16V16H6V22H18V16H18V16L14,12L18,8V8H18V2H6M16,16.5V20H8V16.5L12,12.5L16,16.5M12,11.5L8,7.5V4H16V7.5L12,11.5Z",
+  shuffle: "M14.83,13.41L13.42,14.82L16.55,17.95L14.5,20H20V14.5L17.96,16.54L14.83,13.41M14.5,4L16.54,6.04L4,18.59L5.41,20L17.96,7.46L20,9.5V4M10.59,9.17L5.41,4L4,5.41L9.17,10.58L10.59,9.17Z",
   chevron: "M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z",
   speaker: "M12,12A3,3 0 0,0 9,15A3,3 0 0,0 12,18A3,3 0 0,0 15,15A3,3 0 0,0 12,12M12,20A5,5 0 0,1 7,15A5,5 0 0,1 12,10A5,5 0 0,1 17,15A5,5 0 0,1 12,20M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8C10.89,8 10,7.1 10,6C10,4.89 10.89,4 12,4M17,2H7C5.89,2 5,2.89 5,4V20A2,2 0 0,0 7,22H17A2,2 0 0,0 19,20V4C19,2.89 18.1,2 17,2Z",
 };
@@ -24,7 +25,7 @@ const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const LS_KEY = "bestmediacard.speaker";
 // actions that would change the music: blocked while the lock switch for the room is on
-const LOCKED_ACTS = ["play", "open", "play_pause", "next", "previous", "jump", "chapters", "vol_up", "vol_down"];
+const LOCKED_ACTS = ["play", "open", "play_pause", "next", "previous", "jump", "chapters", "shuffle", "vol_up", "vol_down"];
 const DEFAULTS = {
   players: [],
   default_player: "",
@@ -36,6 +37,7 @@ const DEFAULTS = {
   animations: true,
   spacing: 100,
   show_chapters: true,
+  show_shuffle: true,
   show_chapter_bar: true,
   cover_size: 100,
   volume_step: 5,
@@ -341,15 +343,21 @@ const STYLE = `
   .tl { position:absolute; z-index:2; left:6%; bottom:6%; padding:3px 8px; border-radius:99px; pointer-events:none; background: rgba(0,0,0,.66); color:#fff;
         font-size: calc(var(--font) * .8); font-weight:700; line-height:1.2; }
   /* time left of a category: in its heading and at the top of an opened folder */
-  .ctime { margin-left:auto; flex:none; display:flex; align-items:center; gap:.45em; font-size: calc(var(--font) * 1.1); font-weight:700; line-height:1;
+  .cat { overflow:hidden; }
+  .cat .ce { flex:none; }
+  .cat .ct { flex: 0 1 auto; min-width:0; }
+  .ctime { margin-left:auto; flex:none; min-width:0; display:flex; align-items:center; gap:.45em; font-size: calc(var(--font) * 1.1); font-weight:700; line-height:1;
            white-space:nowrap; font-variant-numeric: tabular-nums; }
   .ctime:empty { display:none; }
   .ctime .cbar { width: clamp(48px, 13cqw, 150px); height: clamp(9px, 1.3cqw, 14px); border-radius:99px; overflow:hidden;
                  background: color-mix(in srgb, currentColor 28%, transparent); }
   .ctime .cbar i { display:block; height:100%; border-radius:inherit; background: currentColor; transition: width .6s; }
+  /* narrow category: the name comes first (see _fitHeads) */
+  .ctime.nobar .cbar, .ctime.short .unit { display:none; }
   .ctime.soon .sand { animation: sand 2s ease-in-out infinite; }
   .crumb .ci { flex:none; }
   @container (max-width: 560px) { .shead .cbar { display:none; } }
+  @container (max-width: 360px) { .shead .unit { display:none; } }
   .shead .ctime { padding: .45em .7em; border-radius:99px; background: var(--bmc-card); color: var(--bmc-text); box-shadow: 0 2px 6px rgba(0,0,0,.15); }
 
   /* ---------- formats (class set in _fit from the real width AND height of the card)
@@ -415,6 +423,11 @@ const STYLE = `
   .chrow.cur .dur { color: inherit; opacity:.85; }
   .chrow:active { transform: scale(.98); }
   .chapbtn.hidden { display:none; }
+  /* shuffle: the pressed look says "mixed" without any text */
+  .shufbtn.hidden { display:none; }
+  .shufbtn.on { background: var(--bmc-accent); color:#fff; }
+  .shufbtn.on svg { fill:#fff; }
+  .f-compact .shufbtn:not(.hidden) ~ .chapbtn, .f-side .shufbtn:not(.hidden) ~ .chapbtn { display:none; }
   .inset { position:fixed; visibility:hidden; pointer-events:none; width:0; height: ${INSET("bottom")}; }
   @keyframes fade { from { opacity:0; } to { opacity:1; } }
 
@@ -547,6 +560,7 @@ class BestMediaCard extends HTMLElement {
                   <button class="nav back" data-act="back" aria-label="Zurück">${icon(P.back)}</button>
                   <div class="crumbs"></div>
                   <div class="ctime"></div>
+                  <button class="nav shufbtn hidden" data-act="shuffle" aria-label="Zufällig">${icon(P.shuffle)}</button>
                 </div>
                 <div class="grid sub"></div>
               </div>
@@ -564,6 +578,7 @@ class BestMediaCard extends HTMLElement {
               <button class="ctl" data-act="previous" aria-label="Zurück">${icon(P.prev)}</button>
               <button class="ctl main" data-act="play_pause" aria-label="Play/Pause">${icon(P.play)}</button>
               <button class="ctl" data-act="next" aria-label="Weiter">${icon(P.next)}</button>
+              <button class="ctl shufbtn hidden" data-act="shuffle" aria-label="Zufällig">${icon(P.shuffle)}</button>
               <button class="ctl chapbtn" data-act="chapters" aria-label="Kapitel">${icon(P.list)}</button>
             </div>
             <div class="volume">
@@ -664,6 +679,7 @@ class BestMediaCard extends HTMLElement {
       g.style.gridColumn = `span ${span}`;
       g.style.gridTemplateColumns = `repeat(${span}, minmax(0, 1fr))`;
     });
+    this._fitHeads(grid);
   }
 
   /** Follow every size change: rotation, split view, sidebar opened, window resized. */
@@ -704,6 +720,7 @@ class BestMediaCard extends HTMLElement {
           return;
         }
         this._subItems = res.items;
+        open.shuffleChoice = !!res.shuffle_choice;
         if (open.sig !== sig || !this._$(".grid.sub .tile")) {
           open.sig = sig;
           this._renderSheet();
@@ -721,10 +738,60 @@ class BestMediaCard extends HTMLElement {
       this._updatePlayer(true);
       this._syncTick();
       this._fetchTime();
+      this._fetchPlayback();
     } catch (err) {
       console.error("bestmediacard browse", err);
       this._clearFly();
       this._shake(this._$(folderId ? ".sheet" : ".grid.main"));
+    }
+  }
+
+  /* ---------------------------------------------------------- shuffle */
+
+  /** Running tile and state of the shuffle button (also after the next song started by itself). */
+  async _fetchPlayback(change) {
+    const speaker = this._speaker;
+    if (!speaker || !this._hass) return;
+    try {
+      const res = await this._hass.callWS({ type: "bestmediacard/playback", entity_id: speaker, ...change });
+      if (speaker !== this._speaker) return;
+      this._playback = res;
+    } catch (err) {
+      if (change) throw err;
+      this._playback = null; // older integration
+    }
+    const ref = this._playback?.ref;
+    if (ref && !this._pending && ref !== this._active) {
+      this._active = ref;
+      this.shadowRoot.querySelectorAll(".grid .tile").forEach((t) => t.classList.toggle("active", t.dataset.id === ref));
+    }
+    this._renderShuffle();
+  }
+
+  _renderShuffle() {
+    const p = this._opt("show_shuffle") ? this._playback : null;
+    const folder = this._stack[this._stack.length - 1];
+    const show = (el, visible) => {
+      if (!el) return;
+      el.classList.toggle("hidden", !visible);
+      el.classList.toggle("on", !!p?.shuffle);
+      el.setAttribute("aria-pressed", String(!!p?.shuffle));
+    };
+    show(this._$(".controls .shufbtn"), !!p?.choice);
+    show(this._$(".shead .shufbtn"), !!(p && folder?.shuffleChoice));
+  }
+
+  async _toggleShuffle(el) {
+    const on = !this._playback?.shuffle;
+    this._playback = { ...this._playback, shuffle: on }; // react at once
+    this._renderShuffle();
+    try {
+      await this._fetchPlayback({ shuffle: on });
+    } catch (err) {
+      console.error("bestmediacard shuffle", err);
+      this._playback = { ...this._playback, shuffle: !on };
+      this._renderShuffle();
+      this._shake(el);
     }
   }
 
@@ -770,11 +837,25 @@ class BestMediaCard extends HTMLElement {
     const bar = mode === "bar" && total > 0;
     const share = bar ? Math.max(0, Math.min(100, (left / total) * 100)) : 0;
     if (!box.firstChild || !!box.querySelector(".cbar") !== bar)
-      box.innerHTML = `<span class="sand">⏳</span>${bar ? '<span class="cbar"><i></i></span>' : ""}<span class="cmin"></span>`;
+      box.innerHTML = `<span class="sand">⏳</span>${bar ? '<span class="cbar"><i></i></span>' : ""}<span class="cmin"></span><span class="unit">Min.</span>`;
     if (bar) box.querySelector("i").style.width = `${share.toFixed(1)}%`;
-    box.querySelector(".cmin").textContent = `${this._minutes(left)} Min.`;
+    box.querySelector(".cmin").textContent = this._minutes(left);
     box.classList.toggle("soon", left > 0 && left < 300);
     box.setAttribute("aria-label", `Noch ${this._minutes(left)} Minuten heute`);
+  }
+
+  /** Headings of narrow categories: first give up the bar, then "Min.", so the name stays readable. */
+  _fitHeads(root) {
+    root?.querySelectorAll(".cat").forEach((el) => {
+      const time = el.querySelector(".ctime");
+      if (!time) return;
+      time.classList.remove("nobar", "short");
+      if (!time.firstChild) return;
+      const name = el.querySelector(".ct");
+      const crowded = () => name.scrollWidth > name.clientWidth + 1 || time.getBoundingClientRect().right > el.getBoundingClientRect().right - 4;
+      if (crowded()) time.classList.add("nobar");
+      if (crowded()) time.classList.add("short");
+    });
   }
 
   /** Time left on category headings, on the opened folder and on tiles with a limit of their own. */
@@ -788,6 +869,8 @@ class BestMediaCard extends HTMLElement {
       if (b.textContent !== text) b.textContent = text;
     };
     this.shadowRoot.querySelectorAll(".cat").forEach((el) => this._drawCategoryTime(el.querySelector(".ctime"), el.dataset.cat));
+    this._fitHeads(this._$(".grid.main"));
+    this._fitHeads(this._$(".grid.sub"));
     // opened folder: at the top, if everything in it belongs to the same category
     const inside = new Set((this._subItems || []).map((it) => it.category));
     const head = this._$(".shead .ctime");
@@ -993,6 +1076,7 @@ class BestMediaCard extends HTMLElement {
     this._applyTime();
     if (this._flyFrom && this._subItems && !this._anim) this._flyIn();
 
+    this._renderShuffle();
     this._tint(this._stack[this._stack.length - 1].image);
   }
 
@@ -1167,6 +1251,9 @@ class BestMediaCard extends HTMLElement {
         this._load(it.id);
         break;
       }
+      case "shuffle":
+        this._toggleShuffle(el);
+        break;
       case "back":
         this._leave(this._stack.length - 1);
         break;
@@ -1195,7 +1282,10 @@ class BestMediaCard extends HTMLElement {
         this._renderSpeakers();
         this._applyLock();
         this._time = null;
+        this._playback = null;
+        this._renderShuffle();
         this._fetchTime();
+        this._fetchPlayback();
         this._updatePlayer(true);
         this._syncTick();
         break;
@@ -1559,7 +1649,15 @@ class BestMediaCard extends HTMLElement {
       this._unsubEvents = await this._hass.connection.subscribeMessage(
         (ev) => {
           if (ev?.reason === "locks") this._fetchLocks();
-          else if (ev?.reason === "time") {
+          else if (ev?.reason === "queue") {
+            // next tile, other order or more songs: tile, button and chapters follow
+            clearTimeout(this._queueTimer);
+            this._queueTimer = setTimeout(() => {
+              this._fetchPlayback();
+              this._fetchChapters();
+              this._fetchTime();
+            }, 200);
+          } else if (ev?.reason === "time") {
             clearTimeout(this._timeTimer);
             this._timeTimer = setTimeout(() => this._fetchTime(), 250);
           } else this._reloadAll();
@@ -1716,6 +1814,7 @@ const EDITOR_LABELS = {
   spacing: "Abstände und Ränder",
   show_chapter_bar: "Kapitel-Leiste (Fortschritt pro Kapitel, Tippen springt dorthin)",
   show_chapters: "Kapitel-Knopf (Titel des laufenden Albums anzeigen und anspringen)",
+  show_shuffle: "Zufalls-Knopf anzeigen (bei Liedern, die nacheinander laufen)",
   cover_size: "Größe des Covers in der Player-Leiste",
   columns: "Feste Anzahl Spalten (0 = automatisch nach Kachelgröße)",
   follow_music: "Musik wandert mit, wenn ein anderer Player gewählt wird",
@@ -1830,6 +1929,7 @@ class BestMediaCardEditor extends HTMLElement {
           { name: "show_now_playing", selector: { boolean: {} } },
           { name: "show_chapter_bar", selector: { boolean: {} } },
           { name: "show_chapters", selector: { boolean: {} } },
+          { name: "show_shuffle", selector: { boolean: {} } },
           { name: "tile_size", selector: PERCENT(100, 500, 10, "px") },
           { name: "columns", selector: PERCENT(0, 10, 1, "") },
           { name: "button_size", selector: PERCENT(50, 200, 5) },
