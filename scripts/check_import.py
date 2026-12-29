@@ -53,7 +53,7 @@ except ImportError:
     stub("aiohttp")
 
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else "custom_components")
-for m in ["bestmediacard", "bestmediacard.manager", "bestmediacard.websocket", "bestmediacard.image", "bestmediacard.config_flow", "bestmediacard.switch", "bestmediacard.sensor", "bestmediacard.event", "bestmediacard.services"]:
+for m in ["bestmediacard", "bestmediacard.manager", "bestmediacard.websocket", "bestmediacard.image", "bestmediacard.local", "bestmediacard.config_flow", "bestmediacard.switch", "bestmediacard.sensor", "bestmediacard.event", "bestmediacard.services"]:
     importlib.import_module(m)
 from bestmediacard.manager import CONFIG_SCHEMA, normalize_uri
 assert normalize_uri("https://open.spotify.com/playlist/2eAJKoGXzQHsXlFr8aFmLI?si=x") == "spotify://playlist/2eAJKoGXzQHsXlFr8aFmLI"

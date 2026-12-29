@@ -11,6 +11,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
+from . import local
 from .const import DOMAIN
 from .manager import Manager
 
@@ -76,7 +77,9 @@ async def ws_play(hass, connection, msg) -> None:
     {
         vol.Required("type"): f"{DOMAIN}/control",
         vol.Required("entity_id"): str,
-        vol.Required("action"): vol.In(["play_pause", "next", "previous", "stop"]),
+        vol.Required("action"): vol.In(
+            ["play_pause", "play", "pause", "next", "previous", "stop"]
+        ),
         vol.Optional("max_volume", default=0.3): vol.All(
             vol.Coerce(float), vol.Range(min=0, max=1)
         ),
@@ -231,6 +234,40 @@ def ws_subscribe(hass, connection, msg) -> None:
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/local/url",
+        vol.Required("client_id"): vol.All(str, vol.Length(min=8, max=100)),
+    }
+)
+@websocket_api.async_response
+async def ws_local_url(hass, connection, msg) -> None:
+    """Signed address for the audio connection of this device."""
+
+    async def get(m: Manager) -> dict[str, Any]:
+        return {"path": local.signed_path(hass, connection.refresh_token_id, msg["client_id"])}
+
+    await _run(hass, connection, msg, get)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/local/register",
+        vol.Required("client_id"): vol.All(str, vol.Length(min=8, max=100)),
+        vol.Required("pairing_token"): vol.All(str, vol.Length(max=500)),
+    }
+)
+@websocket_api.async_response
+async def ws_local_register(hass, connection, msg) -> None:
+    """Make the connected device a player in Home Assistant."""
+
+    async def run(m: Manager) -> dict[str, Any]:
+        entity_id = await local.register(hass, m.get_mass(), msg["client_id"], msg["pairing_token"])
+        return {"entity_id": entity_id}
+
+    await _run(hass, connection, msg, run)
+
+
 # --------------------------------------------------------------------------- #
 # Parent panel (admin only)
 # --------------------------------------------------------------------------- #
@@ -316,6 +353,8 @@ def async_register(hass: HomeAssistant) -> None:
         ws_locks,
         ws_time_left,
         ws_playback,
+        ws_local_url,
+        ws_local_register,
         ws_subscribe,
         ws_refresh,
         ws_config_get,

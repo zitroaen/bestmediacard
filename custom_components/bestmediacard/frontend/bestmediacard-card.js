@@ -1,5 +1,6 @@
 /* Best Media Card – kids card (picture first, big touch targets, responsive). */
-const CARD_VERSION = "0.22.0";
+const CARD_VERSION = "0.23.0";
+const SENDSPIN_FILE = "sendspin-6.1.0.js"; // built by scripts/sendspin, only loaded for "this device"
 
 const P = {
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
@@ -54,10 +55,251 @@ const DEFAULTS = {
   default_speaker: "",
   layout: "full",
   theme: "auto",
+  local_player: "off",
+  local_name: "",
+  local_emoji: "📱",
+  local_max_volume: 100,
 };
 // Colours for categories without one of their own, by position.
 const CAT_COLORS = ["#7c4dff", "#fb8c00", "#00a08a", "#e91e63", "#1e88e5", "#7cb342", "#f4b400", "#8d6e63"];
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/* ------------------------------------------------------------ this device */
+
+const LOCAL = "local"; // stands for this device until Home Assistant knows its media_player
+const LOCAL_KEY = "bestmediacard.local.";
+const LOCAL_RESUME_MS = 15 * 60 * 1000; // no network for longer: do not start again by itself
+/** Own storage names: the web player of Music Assistant can share the address with Home Assistant. */
+const localStore = {
+  getItem: (key) => {
+    try {
+      return window.localStorage.getItem(LOCAL_KEY + key);
+    } catch (e) {
+      return null;
+    }
+  },
+  setItem: (key, value) => {
+    try {
+      window.localStorage.setItem(LOCAL_KEY + key, value);
+    } catch (e) {
+      /* private mode: a new player each time */
+    }
+  },
+  removeItem: (key) => {
+    try {
+      window.localStorage.removeItem(LOCAL_KEY + key);
+    } catch (e) {
+      /* ignore */
+    }
+  },
+};
+
+/**
+ * Makes this phone or tablet a player of Music Assistant. There is one per page, not per card, so
+ * the music goes on while another dashboard is open. The connection runs through Home Assistant and
+ * therefore also works away from home.
+ */
+class LocalPlayer extends EventTarget {
+  constructor() {
+    super();
+    this.entity = localStore.getItem("entity");
+    this.state = "off"; // off | connecting | ready | lost (reconnecting)
+    this.maxVolume = 1;
+    window.addEventListener("online", () => this._retryNow());
+    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && this._retryNow());
+  }
+
+  static supported() {
+    return !!(window.AudioContext && window.WebSocket && window.crypto?.getRandomValues);
+  }
+
+  /** Always the current connection, also when no card is on the screen any more. */
+  get hass() {
+    return document.querySelector("home-assistant")?.hass || this._hass;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+  }
+
+  _set(state) {
+    if (this.state === state) return;
+    this.state = state;
+    this.dispatchEvent(new Event("change"));
+  }
+
+  /** Fetch the library early: sound must be unlocked directly in the tap, without waiting before it. */
+  load() {
+    this._lib ||= import(new URL(SENDSPIN_FILE, import.meta.url).href).then(
+      (lib) => (this._create = lib.SendspinPlayer),
+      (err) => {
+        this._lib = null;
+        throw err;
+      }
+    );
+    return this._lib;
+  }
+
+  _build() {
+    if (this.player || !this._create) return;
+    const ua = navigator.userAgent;
+    const ipad = navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+    const kind = ipad || /iPad/.test(ua) ? "iPad" : /iPhone/.test(ua) ? "iPhone" : /Android/.test(ua) ? "Android" : "Browser";
+    const user = this.hass?.user?.name;
+    this.player = new this._create({
+      clientName: this.name || (user ? `${kind} (${user})` : kind),
+      productName: "Web Player", // the kind of player Music Assistant lets a browser pair by itself
+      manufacturer: "Best Media Card",
+      softwareVersion: CARD_VERSION,
+      storage: localStore,
+      codecs: ["opus", "flac", "pcm"], // smallest first: usually on mobile data
+      correctionMode: "quality-local", // plays alone, nothing to keep in step with
+      minBufferMs: 1000,
+      reconnect: { maxAttempts: 0, onExhausted: () => this._lost() }, // see _retry: every connection needs a new address
+      onStateChange: (st) => this._onState(st),
+    });
+  }
+
+  /** Call directly in the tap. */
+  unlock() {
+    this._build();
+    this.player?.unlock().catch((err) => console.warn("bestmediacard: sound is blocked", err));
+  }
+
+  connect() {
+    if (this.state === "ready" && this.player?.isConnected) return Promise.resolve(this.entity);
+    this._connecting ||= this._connect().finally(() => (this._connecting = null));
+    return this._connecting;
+  }
+
+  async _connect() {
+    clearTimeout(this._timer);
+    if (this.state !== "lost") this._set("connecting");
+    try {
+      await this.load();
+      this._build();
+      const { path } = await this.hass.callWS({ type: "bestmediacard/local/url", client_id: this.player.clientId });
+      const url = new URL(this.hass.hassUrl(path), window.location.href);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      this.player.core.config.url = url.href;
+      await Promise.race([this.player.connect(), wait(12000).then(() => Promise.reject(new Error("Keine Verbindung")))]);
+      const res = await this.hass.callWS({
+        type: "bestmediacard/local/register",
+        client_id: this.player.clientId,
+        pairing_token: this.player.pairingToken,
+      });
+      this.entity = res.entity_id;
+      localStore.setItem("entity", this.entity);
+      for (let i = 0; i < 50 && !this.hass.states[this.entity]; i++) await wait(100);
+      this._tries = 0;
+      this._set("ready");
+      this._mediaKeys();
+      return this.entity;
+    } catch (err) {
+      if (this.state === "lost") {
+        this._retry();
+      } else {
+        this.player?.disconnect();
+        this._set("off");
+      }
+      throw err;
+    }
+  }
+
+  /** The connection broke off (tunnel, dead spot). What is already loaded, up to 30 s, plays on. */
+  _lost() {
+    if (this.state !== "ready") return;
+    this._lostAt = Date.now();
+    this._resume = this._playing;
+    this._tries = 0;
+    this._set("lost");
+    this._retry();
+  }
+
+  _retry() {
+    clearTimeout(this._timer);
+    this._timer = setTimeout(() => this._retryNow(), Math.min(1000 * 2 ** this._tries++, 10000));
+  }
+
+  async _retryNow() {
+    if (this.state !== "lost" || this._connecting) return;
+    try {
+      await this.connect();
+    } catch (err) {
+      return; // _connect has planned the next try
+    }
+    // Music Assistant stops a player that disappears: go on where it was
+    if (this._resume && Date.now() - this._lostAt < LOCAL_RESUME_MS) this.control("play");
+    this._resume = false;
+  }
+
+  /** Pause without a network: Home Assistant cannot be asked, so just be silent here. */
+  silence() {
+    this._resume = false;
+    this._playing = false;
+    this.player?.disconnect();
+    this._set("off");
+    this._session();
+  }
+
+  control(action) {
+    return this.hass
+      .callWS({ type: "bestmediacard/control", entity_id: this.entity, action, max_volume: this.maxVolume })
+      .catch((err) => console.warn("bestmediacard", action, err));
+  }
+
+  /* lock screen, headphones, steering wheel */
+
+  _onState(st) {
+    // stopped by the lost connection, not by somebody: remember that it was playing
+    if (this.state !== "lost") this._playing = st.isPlaying;
+    this._meta = st.serverState?.metadata || this._meta;
+    this._session();
+  }
+
+  _session() {
+    const ms = navigator.mediaSession;
+    if (!ms) return;
+    ms.playbackState = this._playing ? "playing" : "paused";
+    const { title = "", artist = "", album = "" } = this._meta || {};
+    const pic = this.hass?.states[this.entity]?.attributes.entity_picture;
+    const key = [title, artist, album, pic].join("|");
+    if (key === this._metaKey || !window.MediaMetadata) return;
+    this._metaKey = key;
+    ms.metadata = title
+      ? new MediaMetadata({ title, artist: artist || "", album: album || "", artwork: pic ? [{ src: this.hass.hassUrl(pic) }] : [] })
+      : null;
+  }
+
+  _mediaKeys() {
+    const ms = navigator.mediaSession;
+    if (!ms) return;
+    const on = (name, action) => {
+      try {
+        ms.setActionHandler(name, async () => {
+          if (action === "pause" && this.state !== "ready") return this.silence();
+          if (action === "play") this.unlock();
+          try {
+            await this.connect();
+          } catch (err) {
+            return console.warn("bestmediacard", err);
+          }
+          this.control(action);
+        });
+      } catch (e) {
+        /* key unknown to this browser */
+      }
+    };
+    on("play", "play");
+    on("pause", "pause");
+    on("stop", "pause");
+    on("nexttrack", "next");
+    on("previoustrack", "previous");
+    this._metaKey = null;
+    this._session();
+  }
+}
+const localPlayer = () => (window.bestMediaCardLocal ||= new LocalPlayer());
 // Notch, status bar and home indicator. Home Assistant (also the Android app) provides the variables.
 const INSET = (side) => `var(--safe-area-inset-${side}, env(safe-area-inset-${side}, 0px))`;
 // First guess until _fitHeight() has measured where the card really starts.
@@ -140,6 +382,8 @@ const STYLE = `
   .seg button.off { opacity:.4; }
   .seg button.locked { opacity:.5; }
   .seg button.locked .face { filter: grayscale(1); }
+  .seg button.connecting .face, .seg button.connecting .label { animation: connecting 1s ease-in-out infinite; }
+  @keyframes connecting { 50% { opacity:.3; } }
   .seg .lk { display:flex; }
   .seg .lk svg { width: calc(var(--nav) * .32); height: calc(var(--nav) * .32); fill: currentColor; }
   .seg button.nope { animation: nope .5s ease-in-out; }
@@ -463,6 +707,7 @@ class BestMediaCard extends HTMLElement {
     this.setAttribute("data-theme", this._opt("theme"));
     if (this.shadowRoot.firstChild) {
       this._applyConfig();
+      this._watchLocal();
       this._pickSpeaker();
       this._renderSpeakers();
       this._fetchLocks();
@@ -495,10 +740,69 @@ class BestMediaCard extends HTMLElement {
 
   /** Normalised player list from the card config. */
   get _players() {
-    return (this._config?.players || [])
+    const list = (this._config?.players || [])
       .map((p) => (typeof p === "string" ? { entity: p } : { ...p, entity: p.entity || p.entity_id }))
       .filter((p) => p.entity)
       .map((p) => ({ max_volume: 30, ...p }));
+    if (this._localOn()) {
+      const entity = localPlayer().entity || LOCAL;
+      const own = list.find((p) => p.entity === entity); // also chosen as a normal player: show it once
+      if (own) own.local = true;
+      else
+        list.push({
+          entity,
+          local: true,
+          name: this._opt("local_name") || "Dieses Gerät",
+          emoji: this._opt("local_emoji"),
+          max_volume: Number(this._opt("local_max_volume")),
+        });
+    }
+    return list;
+  }
+
+  /** Offer this device as a player? "phone" leaves out tablets, e.g. the one on the wall. */
+  _localOn() {
+    const mode = this._opt("local_player");
+    if (mode === "off" || mode === false || !LocalPlayer.supported()) return false;
+    return mode !== "phone" || Math.min(window.screen.width, window.screen.height) < 600;
+  }
+
+  _isLocal(entity) {
+    return !!entity && this._localOn() && entity === (localPlayer().entity || LOCAL);
+  }
+
+  /** Library and listener for "this device". */
+  _watchLocal() {
+    const on = this.isConnected && this._localOn();
+    if (on && !this._onLocal) {
+      this._onLocal = () => {
+        this._renderSpeakers();
+        this._updatePlayer(true);
+      };
+      localPlayer().addEventListener("change", this._onLocal);
+      localPlayer().load().catch((err) => console.error("bestmediacard: player for this device", err));
+    } else if (!on && this._onLocal) {
+      localPlayer().removeEventListener("change", this._onLocal);
+      this._onLocal = null;
+    }
+    if (on) localPlayer().name = this._opt("local_name");
+  }
+
+  /** Connect this device (again). Tells the parents what is wrong if it does not work. */
+  async _connectLocal() {
+    const local = localPlayer();
+    const before = local.entity || LOCAL;
+    local.hass = this._hass;
+    local.maxVolume = Math.min(Math.max(Number(this._players.find((p) => p.local)?.max_volume ?? 100), 0), 100) / 100;
+    try {
+      const entity = await local.connect();
+      if (this._speaker === before) this._speaker = entity; // the first time, or the player was deleted
+      return entity;
+    } catch (err) {
+      const message = `Dieses Gerät als Lautsprecher: ${err?.message || "keine Verbindung"}`;
+      this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
+      throw err;
+    }
   }
 
   set hass(hass) {
@@ -506,6 +810,7 @@ class BestMediaCard extends HTMLElement {
     this._hass = hass;
     if (first) {
       this._build();
+      this._watchLocal();
       this._load(null);
       this._fetchLocks();
       this._subscribe();
@@ -752,7 +1057,7 @@ class BestMediaCard extends HTMLElement {
   /** Running tile and state of the shuffle button (also after the next song started by itself). */
   async _fetchPlayback(change) {
     const speaker = this._speaker;
-    if (!speaker || !this._hass) return;
+    if (!speaker || speaker === LOCAL || !this._hass) return;
     try {
       const res = await this._hass.callWS({ type: "bestmediacard/playback", entity_id: speaker, ...change });
       if (speaker !== this._speaker) return;
@@ -800,7 +1105,7 @@ class BestMediaCard extends HTMLElement {
 
   /** Time left today: for what is playing, per category and per tile (only where a limit is set). */
   async _fetchTime() {
-    if ((!this._opt("show_time_left") && this._categoryTime() === "off") || !this._speaker || !this._hass) return;
+    if ((!this._opt("show_time_left") && this._categoryTime() === "off") || !this._speaker || this._speaker === LOCAL || !this._hass) return;
     const ids = [...(this._items || []), ...(this._subItems || [])].map((it) => it.id);
     const speaker = this._speaker;
     try {
@@ -919,6 +1224,7 @@ class BestMediaCard extends HTMLElement {
     } catch (e) {
       /* ignore */
     }
+    if (stored === LOCAL) stored = this._players.find((p) => p.local)?.entity;
     this._speaker =
       [stored, this._opt("default_player"), ids[0]].find((id) => id && ids.includes(id)) || null;
   }
@@ -933,14 +1239,16 @@ class BestMediaCard extends HTMLElement {
     box.innerHTML = players
       .map((p) => {
         const st = this._hass.states[p.entity];
-        const off = !st || st.state === "unavailable";
+        // this device connects when it is tapped, so it is never "off"
+        const off = !p.local && (!st || st.state === "unavailable");
+        const busy = p.local && ["connecting", "lost"].includes(localPlayer().state);
         const locked = this._isLocked(p.entity);
         const name = p.name || st?.attributes.friendly_name || p.entity;
         let face = "";
         if (p.image) face = `<img class="face" src="${esc(p.image)}" alt="">`;
         else if (p.emoji) face = `<span class="face">${esc(p.emoji)}</span>`;
         else if (p.icon) face = `<ha-icon class="face" icon="${esc(p.icon)}"></ha-icon>`;
-        return `<button role="tab" aria-selected="${p.entity === this._speaker}" class="${off ? "off" : ""} ${locked ? "locked" : ""}"
+        return `<button role="tab" aria-selected="${p.entity === this._speaker}" class="${off ? "off" : ""} ${locked ? "locked" : ""} ${busy ? "connecting" : ""}"
                   data-act="speaker" data-id="${esc(p.entity)}" aria-label="${esc(name)}${locked ? " (gesperrt)" : ""}">
                   ${face}<span class="label">${esc(name)}</span>${locked ? `<span class="lk">${icon(P.lock)}</span>` : ""}</button>`;
       })
@@ -1215,6 +1523,14 @@ class BestMediaCard extends HTMLElement {
       return;
     }
 
+    // browsers only allow sound that starts directly in a tap
+    const own = this._isLocal(act === "speaker" ? el.dataset.id : this._speaker);
+    const playing = this._hass.states[this._speaker]?.state === "playing";
+    if (own && (["speaker", "play", "next", "previous", "jump"].includes(act) || (act === "play_pause" && !playing))) {
+      localPlayer().hass = this._hass;
+      localPlayer().unlock();
+    }
+
     switch (act) {
       case "zoom":
         this._renderZoom();
@@ -1270,25 +1586,8 @@ class BestMediaCard extends HTMLElement {
           this._nope(el); // locked room cannot be chosen
           break;
         }
-        const previous = this._speaker;
-        this._speaker = el.dataset.id;
-        // music never moves out of a locked room (e.g. the visitors' music in the living room)
-        if (this._opt("follow_music") && previous && previous !== this._speaker && !this._isLocked(previous))
-          this._transfer(previous, this._speaker);
-        try {
-          window.localStorage.setItem(LS_KEY, this._speaker);
-        } catch (e) {
-          /* ignore */
-        }
-        this._renderSpeakers();
-        this._applyLock();
-        this._time = null;
-        this._playback = null;
-        this._renderShuffle();
-        this._fetchTime();
-        this._fetchPlayback();
-        this._updatePlayer(true);
-        this._syncTick();
+        if (this._isLocal(el.dataset.id)) this._chooseLocal();
+        else this._choose(el.dataset.id);
         break;
       }
       case "play":
@@ -1299,8 +1598,45 @@ class BestMediaCard extends HTMLElement {
         this._call(el, { type: "bestmediacard/volume", direction: act === "vol_up" ? "up" : "down" });
         break;
       default:
+        // no network: at least the pause button has to work
+        if (act === "play_pause" && this._isLocal(this._speaker) && localPlayer().state === "lost") {
+          localPlayer().silence();
+          break;
+        }
         this._call(el, { type: "bestmediacard/control", action: act });
     }
+  }
+
+  async _chooseLocal() {
+    try {
+      this._choose(await this._connectLocal());
+    } catch (err) {
+      console.error("bestmediacard: this device", err);
+      this._shake(this._$(".seg"));
+    }
+  }
+
+  /** Switch the card to a player. */
+  _choose(entity) {
+    const previous = this._speaker;
+    this._speaker = entity;
+    // music never moves out of a locked room (e.g. the visitors' music in the living room)
+    if (this._opt("follow_music") && previous && previous !== this._speaker && !this._isLocked(previous))
+      this._transfer(previous, this._speaker);
+    try {
+      window.localStorage.setItem(LS_KEY, this._isLocal(this._speaker) ? LOCAL : this._speaker);
+    } catch (e) {
+      /* ignore */
+    }
+    this._renderSpeakers();
+    this._applyLock();
+    this._time = null;
+    this._playback = null;
+    this._renderShuffle();
+    this._fetchTime();
+    this._fetchPlayback();
+    this._updatePlayer(true);
+    this._syncTick();
   }
 
   async _play(el) {
@@ -1575,6 +1911,7 @@ class BestMediaCard extends HTMLElement {
       return;
     }
     try {
+      if (this._isLocal(this._speaker)) await this._connectLocal();
       const p = this._players.find((x) => x.entity === this._speaker) || {};
       await this._hass.callWS({
         ...msg,
@@ -1601,7 +1938,7 @@ class BestMediaCard extends HTMLElement {
     try {
       const res = await this._hass.callWS({
         type: "bestmediacard/locks",
-        entity_ids: this._players.map((p) => p.entity),
+        entity_ids: this._players.map((p) => p.entity).filter((id) => id !== LOCAL),
       });
       this._locks = { all: !!res.all, players: res.players || {} };
     } catch (err) {
@@ -1695,9 +2032,11 @@ class BestMediaCard extends HTMLElement {
     }
     this._syncTick();
     this._watchSize();
+    if (this._hass) this._watchLocal();
   }
 
   disconnectedCallback() {
+    this._watchLocal(); // the music itself goes on
     this._sizeObs?.disconnect();
     this._sizeObs = null;
     window.removeEventListener("resize", this._onResize);
@@ -1820,6 +2159,10 @@ const EDITOR_LABELS = {
   columns: "Feste Anzahl Spalten (0 = automatisch nach Kachelgröße)",
   follow_music: "Musik wandert mit, wenn ein anderer Player gewählt wird",
   volume_dots: "Anzahl Lautstärke-Balken",
+  local_player: "Musik auf diesem Gerät abspielen, z. B. unterwegs",
+  local_name: "Name (leer = Dieses Gerät)",
+  local_emoji: "Emoji",
+  local_max_volume: "Maximale Lautstärke über die Karte",
 };
 const PLAYER_FIELDS = ["name", "emoji", "icon", "image", "max_volume"];
 
@@ -1872,6 +2215,31 @@ class BestMediaCardEditor extends HTMLElement {
           { name: "volume_step", selector: PERCENT(1, 20) },
           { name: "tap_guard_ms", selector: PERCENT(0, 3000, 100, "ms") },
           { name: "idle_timeout", selector: PERCENT(0, 600, 10, "s") },
+        ],
+      },
+      {
+        type: "expandable",
+        name: "",
+        flatten: true,
+        title: "Dieses Gerät (unterwegs hören)",
+        icon: "mdi:cellphone-sound",
+        schema: [
+          {
+            name: "local_player",
+            selector: {
+              select: {
+                mode: "dropdown",
+                options: [
+                  { value: "off", label: "Aus" },
+                  { value: "phone", label: "Nur auf Handys anbieten" },
+                  { value: "always", label: "Auf allen Geräten anbieten (auch Tablet und PC)" },
+                ],
+              },
+            },
+          },
+          { name: "local_max_volume", selector: PERCENT(0, 100) },
+          { name: "local_name", selector: { text: {} } },
+          { name: "local_emoji", selector: { text: {} } },
         ],
       },
       {

@@ -25,6 +25,7 @@ from .const import (
     VERSION,
 )
 from .image import ImageProxyView
+from .local import LocalPlayerView
 from .manager import Manager
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -40,6 +41,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     frontend.add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
     hass.http.register_view(ImageProxyView())
+    hass.http.register_view(LocalPlayerView())
     websocket.async_register(hass)
     services.async_register(hass)
     return True

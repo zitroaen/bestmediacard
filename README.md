@@ -17,6 +17,7 @@ Ein kinderfreundlicher Player für Home Assistant: Hörbücher, Hörspiele und L
 - **Kategorien:** Kacheln nach eigenen Kategorien gruppieren, z. B. 🎧 Hörspiele und 🎵 Musik
 - **Tageslimit:** Minuten pro Tag für Einträge, Ordner oder Kategorien, danach stoppt die Wiedergabe und der Inhalt ist bis Mitternacht gesperrt
 - **Statistik:** Hörzeiten, zuletzt gehört und Lieblingstitel als Sensoren
+- **Unterwegs hören:** Das Handy wird selbst zum Lautsprecher, z. B. im Auto
 - **Ordner als Pop-up** mit Bilder-Pfad (Haus › Ordner › Unterordner) und großem Zurück-Pfeil, Tipp daneben schließt
 - **Kapitel:** Leiste mit einem Segment pro Kapitel samt Fortschritt und „3/9“ am Cover, Tipp springt dorthin. Optional zusätzlich eine Liste mit Kapitelnamen.
 - **Cover-Großansicht:** Tipp auf das Cover in der Player-Leiste zeigt es bildschirmfüllend
@@ -94,6 +95,10 @@ animations: true              # Cover fliegen beim Öffnen/Schließen von Ordner
 spacing: 100                  # Abstände und Ränder in Prozent
 cover_size: 100               # Größe des Covers in der Player-Leiste in Prozent
 volume_dots: 6
+local_player: "off"           # dieses Gerät als Lautsprecher anbieten: "off" | phone (nur Handys) | always
+local_name: ""                # Name im Player-Schalter, leer = Dieses Gerät
+local_emoji: "📱"
+local_max_volume: 100         # Prozent, nur für Bedienung über die Karte
 ```
 
 Alle Werte außer `players` sind optional. Die Karte merkt sich pro Gerät den zuletzt gewählten Player.
@@ -108,6 +113,17 @@ Die Karte wählt ihr Layout selbst nach ihrer tatsächlichen Breite und Höhe, a
 - `layout: kiosk` plus [kiosk-mode](https://github.com/NemesisRE/kiosk-mode), um HA-Kopfzeile und Seitenleiste auszublenden
 - `switch_size`, `spacing`, `cover_size` und `button_size` verkleinern
 - `columns` für eine feste Spaltenzahl, `tile_size` für größere oder kleinere Kacheln
+
+## Unterwegs hören (dieses Gerät als Lautsprecher)
+
+Karten-Editor → *Dieses Gerät (unterwegs hören)* → **Nur auf Handys anbieten**. Im Player-Schalter erscheint 📱. Antippen, Kachel wählen, die Musik kommt aus dem Handy und damit auch über Bluetooth aus dem Autoradio.
+
+- **Voraussetzung:** Music Assistant 2.11 oder neuer. Unterwegs müsst ihr Home Assistant erreichen, z. B. über Nabu Casa. Music Assistant selbst muss nicht von außen erreichbar sein.
+- **Internet nötig:** Die Musik wird gestreamt, nicht gespeichert. Bis zu 30 Sekunden sind vorausgeladen. Ist das Funkloch länger, pausiert die Wiedergabe und geht danach an derselben Stelle weiter (bis zu 15 Minuten lang von selbst).
+- **Alles gilt wie zu Hause:** Tageslimit, Zeitsteuerung, Sperren, Fortsetzen, Kapitel und Statistik
+- Mit `follow_music: true` zieht laufende Musik beim Antippen von 📱 aufs Handy um, und zu Hause wieder zurück.
+- Die Musik läuft weiter, wenn ihr in Home Assistant eine andere Seite öffnet. Wird die App beendet, pausiert sie.
+- Jedes Gerät erscheint beim ersten Mal als eigener Player in Music Assistant und Home Assistant, z. B. „iPhone (Robert)“, samt Schalter für die Sperre. Nicht mehr benötigte Geräte lassen sich dort löschen.
 
 ## Sperre (z. B. wenn Besuch da ist)
 
@@ -259,5 +275,7 @@ actions:
 ## Versionen
 
 Neue Versionen erscheinen als [GitHub-Releases](https://github.com/zitroaen/bestmediacard/releases), HACS zeigt sie als Update an. Was sich geändert hat, steht im [CHANGELOG](CHANGELOG.md).
+
+Die Wiedergabe auf dem Handy nutzt [sendspin-js](https://github.com/Sendspin/sendspin-js) (Apache 2.0), gebündelt mit `scripts/sendspin`.
 
 Für Maintainer: Version in `manifest.json`, `const.py` und `bestmediacard-card.js` hochziehen und einen Abschnitt im CHANGELOG ergänzen. Nach dem Push auf `main` erstellt der Release-Workflow Tag und Release automatisch.

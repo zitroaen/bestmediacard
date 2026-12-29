@@ -1,7 +1,7 @@
 """Constants for Best Media Card."""
 
 DOMAIN = "bestmediacard"
-VERSION = "0.22.0"
+VERSION = "0.23.0"
 
 MA_DOMAIN = "music_assistant"
 
@@ -15,6 +15,7 @@ STATIC_URL = f"/{DOMAIN}_static"
 CARD_URL = f"{STATIC_URL}/bestmediacard-card.js"
 PANEL_URL = f"{STATIC_URL}/bestmediacard-panel.js"
 IMAGE_URL = f"/api/{DOMAIN}/image"
+LOCAL_URL = f"/api/{DOMAIN}/local"
 
 PANEL_PATH = DOMAIN
 PANEL_TITLE = "Kinder-Player"

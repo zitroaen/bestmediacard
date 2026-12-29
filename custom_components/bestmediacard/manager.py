@@ -1512,7 +1512,10 @@ class Manager:
         if not self.settings.get("no_autoplay", True):
             return was_on
         queues = self.get_mass().player_queues
-        if getattr(queues.get(queue_id), "dont_stop_the_music_enabled", False) is not True:
+        queue = queues.get(queue_id)
+        # renamed in Music Assistant 2.11
+        enabled = getattr(queue, "autoplay_enabled", getattr(queue, "dont_stop_the_music_enabled", False))
+        if enabled is not True:
             return was_on
         try:
             await queues.dont_stop_the_music(queue_id, False)
@@ -1928,12 +1931,14 @@ class Manager:
     async def control(self, entity_id: str, action: str, max_volume: float) -> None:
         """Transport controls from the card."""
         self._check_unlocked(entity_id)
-        if action != "stop":
+        if action not in ("stop", "pause"):
             self._check_available(entity_id)
         self.player_id(entity_id)
         await self._clamp(entity_id, max_volume)
         service = {
             "play_pause": "media_play_pause",
+            "play": "media_play",
+            "pause": "media_pause",
             "next": "media_next_track",
             "previous": "media_previous_track",
             "stop": "media_stop",
