@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.23.0] - 2026-12-29
+
+### Neu
+- **Unterwegs hören, z. B. im Auto:** Das Handy selbst wird zum Lautsprecher. Einschalten im Karten-Editor unter *Dieses Gerät* (`local_player`), wahlweise nur auf Handys oder auf allen Geräten. Im Player-Schalter erscheint dann 📱.
+- Funktioniert überall, wo ihr Home Assistant erreicht, auch über Nabu Casa. Tageslimit, Sperren, Fortsetzen, Kapitel und Statistik gelten wie in jedem Raum. Mit `follow_music` nimmt das Handy die laufende Musik aus dem Kinderzimmer mit.
+- Funklöcher überbrückt das Gerät bis zu 30 Sekunden. Danach pausiert die Wiedergabe und geht an derselben Stelle weiter, sobald wieder Netz da ist.
+- Titel und Tasten auf dem Sperrbildschirm und am Lenkrad
+
+### Behoben
+- **Nichts anderes nach dem Ende** wirkte mit aktuellem Music Assistant nicht mehr: Nach dem letzten Kapitel liefen wieder ähnliche Titel.
+
 ## [0.22.0] - 2026-12-24
 
 ### Neu
